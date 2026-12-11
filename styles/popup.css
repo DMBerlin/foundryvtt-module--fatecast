@@ -418,8 +418,33 @@
   position: relative;
   display: grid;
   place-items: center;
+  width: 100%;
+  min-height: 220px;
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--fc-accent) 14%, transparent) 0%, transparent 62%),
+    radial-gradient(ellipse at 50% 50%, rgb(0 0 0 / 0.1) 0%, rgb(0 0 0 / 0.42) 100%);
+  box-shadow:
+    inset 0 2px 14px rgb(0 0 0 / 0.65),
+    inset 0 0 0 1px color-mix(in srgb, var(--fc-accent) 28%, transparent);
+}
+
+.fatecast-popup .fc-hero__altar .fc-hero__aura {
+  inset: 0;
   width: 220px;
   height: 200px;
+  margin: auto;
+}
+
+/* Dice So Nice! rolls the 3D d20 inside this arena: the drawn die steps aside, then cross-fades back. */
+.fatecast-popup .fc-hero__altar .fc-hero__die,
+.fatecast-popup .fc-hero__altar .fc-hero__die.is-rollable {
+  transition: opacity 0.35s ease, transform 0.18s var(--fc-step-ease), filter 0.18s;
+}
+
+.fatecast-popup [data-fc-dsn-stage].is-dsn-rolling .fc-hero__die {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .fatecast-popup .fc-hero__aura {
@@ -1319,6 +1344,11 @@
   display: none;
 }
 
+.fatecast-popup.fatecast-theme-native .fc-hero__altar {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--fc-border, rgb(0 0 0 / 0.2));
+}
+
 .fatecast-popup.fatecast-theme-native .fc-pill,
 .fatecast-popup.fatecast-theme-native .fc-card,
 .fatecast-popup.fatecast-theme-native .fc-medal {
@@ -1381,8 +1411,7 @@
 
 @media (max-width: 640px) {
   .fatecast-popup .fc-hero__altar {
-    width: 180px;
-    height: 170px;
+    min-height: 190px;
   }
 
   .fatecast-popup .fc-hero__die {

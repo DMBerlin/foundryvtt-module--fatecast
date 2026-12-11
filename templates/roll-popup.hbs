@@ -1,7 +1,7 @@
 <section class="fc-stage fc-stage--{{layout}}" data-fc-stage>
   {{#if isHero}}
   <div class="fc-hero {{hero.statusCls}} {{#if hero.revealed}}is-revealed{{/if}} {{#if hero.landing}}is-landing{{/if}}" data-fc-hero="{{hero.id}}">
-    <div class="fc-hero__altar">
+    <div class="fc-hero__altar" data-fc-dsn-stage>
       <div class="fc-hero__aura" aria-hidden="true"></div>
       {{#if hero.rollable}}
       <button type="button" class="fc-hero__die is-rollable" data-action="roll" data-participant-id="{{hero.id}}" data-fc-dice

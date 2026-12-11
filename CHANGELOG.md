@@ -11,6 +11,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e e
 - Especificação técnica em `docs/BLUEPRINT.md` alinhada após review adversário multi-modelo.
 - Motor de regras puras de Tormenta20 (`scripts/t20/rules.mjs`) com extração de natural (`extractNatural`), avaliação de Grupo (`evaluateGroupCheck`), projeção segura de CD oculta (`projectSessionForAudience`) e testes unitários (`tests/rules.test.mjs`).
 - Ferramentas de validação (`tools/check.mjs`), changelog (`tools/changelog.mjs`), empacotamento (`tools/package.sh`), CI/CD e skills de desenvolvimento agêntico (`commit`, `release`, `t20-rules`).
+- No Popup BG3, o d20 3D do Dice So Nice! rola na arena do herói (`[data-fc-dsn-stage]`), acima da janela; os limites são atualizados ao arrastar o popup. Se a arena não puder ser usada (popup minimizado, fora da tela, pequeno demais ou falha ao confinar), o d20 nativo é usado no lugar do dado 3D. A área de jogo e o `z-index` originais do DSN são restaurados ao fim da rolagem e ao minimizar, fechar ou re-renderizar a arena.
 
 ### Fixed
 - Chave de Reflexos corrigida de `ref` para `refl` (conforme `tormenta20` 1.6.6/1.6.7).

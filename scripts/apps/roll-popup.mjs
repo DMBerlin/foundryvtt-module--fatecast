@@ -12,7 +12,13 @@ import { calculateHelpBonus, extractNatural } from "../t20/rules.mjs";
 import { SESSION_EVENTS, isParticipantRollable, isSessionClosed } from "../session.mjs";
 import { gmAction, requestRoll } from "../socket.mjs";
 import { playSfx, unlockAudio } from "../audio.mjs";
-import { animateRoll3D, isDsnAvailable } from "../dice/dsn-bridge.mjs";
+import {
+  animateRoll3D,
+  canConfineToStage,
+  isDsnAvailable,
+  releaseDsnConfinement,
+  updateDsnConfinement,
+} from "../dice/dsn-bridge.mjs";
 import {
   animateNativeD20,
   prefersReducedMotion,
@@ -283,6 +289,9 @@ function invalidateVisuals(st) {
   st.animating.clear();
   st.heroLock = null;
 }
+
+/** Monotonic id tying a stage's `.is-dsn-rolling` to the roll that set it. */
+let dsnRollSeq = 0;
 
 function disposeState(st) {
   st.disposed = true;
@@ -642,6 +651,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
   #closed = false;
   #everRendered = false;
   #mountedStageKey = null;
+  /** Scopes this popup's Dice So Nice! confinements. */
+  #dsnOwner = Symbol("fatecast-popup-dsn");
 
   get sessionId() {
     return this.fcState.sessionId;
@@ -681,9 +692,15 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     this.#bindDragHandle();
   }
 
+  async _preClose(options) {
+    this.#releaseDsnStage();
+    await super._preClose?.(options);
+  }
+
   _onClose(options) {
     super._onClose(options);
     this.#closed = true;
+    this.#releaseDsnStage();
     if (!this.#programmaticClose && this.fcState.sessionId) dismissedSessionId = this.fcState.sessionId;
     disposeState(this.fcState);
     if (popup === this) popup = null;
@@ -697,6 +714,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
   async closeQuietly() {
     this.#programmaticClose = true;
     this.#closed = true;
+    this.#releaseDsnStage();
     disposeState(this.fcState);
     try {
       await this.close({ animate: false });
@@ -724,6 +742,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
           frame = null;
           if (!last || this.#closed || !this.rendered) return;
           this.setPosition({ left: origin.left + last.clientX - origin.x, top: origin.top + last.clientY - origin.y });
+          const rollingStage = this.element?.querySelector("[data-fc-dsn-stage].is-dsn-rolling");
+          if (rollingStage) updateDsnConfinement(this.#dsnOwner, rollingStage, this.element);
         });
       };
       const end = (e) => {
@@ -804,9 +824,12 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (parts.length) {
       const withStage = parts.includes("stage");
       const inflight = withStage ? this.#captureInflightCards(fresh) : null;
+      const previousStage = withStage ? this.element?.querySelector?.("[data-fc-dsn-stage]") : null;
       await this.render({ parts });
       if (this.#closed || this.fcState !== st) return;
       if (withStage) {
+        // A replaced hero altar must not keep confining the dice to a detached stage.
+        if (previousStage && !previousStage.isConnected) this.#releaseDsnStage();
         this.#mountedStageKey = stageKey;
         this.#restoreInflightCards(inflight);
         this.#markPainted(st);
@@ -849,6 +872,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     const st = this.fcState;
     const pids = [...st.animating];
     invalidateVisuals(st);
+    this.#releaseDsnStage();
     for (const pid of pids) {
       const current = this.#participant(pid);
       const visual = st.lastVisual.get(pid);
@@ -865,6 +889,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (this.#closed) return;
     const isNew = this.fcState.sessionId !== projected.sessionId;
     if (isNew) {
+      this.#releaseDsnStage();
       disposeState(this.fcState);
       this.fcState = freshState(projected.sessionId);
       this.fcState.minimized = minimized;
@@ -1055,18 +1080,46 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
    * One animated die path: Dice So Nice! when it can play (the inline die waits calmly and then
    * settles without tumbling), otherwise the native tumble — never both, never twice.
    */
-  async #rollDie(diceEl, data, { isStale, showCrit, signal, durationMs }) {
+  async #rollDie(diceEl, data, { isStale, showCrit, signal, durationMs, stageElement = null }) {
     const final = {
       natural: data.natural,
       isNat20: showCrit && data.isNat20,
       isNat1: showCrit && data.isNat1,
       take10: data.take10,
     };
-    if (!data.take10 && data.roll && !prefersReducedMotion() && isDsnAvailable()) {
+    // A hero stage that cannot hold the 3D dice keeps the native d20 rather than a blank altar.
+    const useDsn =
+      !data.take10 &&
+      data.roll &&
+      !prefersReducedMotion() &&
+      !this.fcState.minimized &&
+      isDsnAvailable() &&
+      (!stageElement || canConfineToStage(stageElement));
+    if (useDsn) {
       setNativeD20State(diceEl, { state: "waiting" });
-      const res = await animateRoll3D(data.roll, { rollerUserId: data.rollerUserId });
+      const rollToken = String(++dsnRollSeq);
+      if (stageElement) {
+        stageElement.dataset.fcDsnToken = rollToken;
+        stageElement.classList.add("is-dsn-rolling");
+      }
+      let res;
+      try {
+        res = await animateRoll3D(data.roll, {
+          rollerUserId: data.rollerUserId,
+          stageElement,
+          popupElement: this.element,
+          owner: this.#dsnOwner,
+          requireConfinement: Boolean(stageElement),
+        });
+      } finally {
+        if (stageElement?.dataset.fcDsnToken === rollToken) {
+          stageElement.classList.remove("is-dsn-rolling");
+          delete stageElement.dataset.fcDsnToken;
+        }
+      }
       if (isStale()) return false;
-      if (res.played) {
+      // On timeout the 3D throw may still be in flight: settle quietly instead of a second tumble.
+      if (res.played || res.timedOut) {
         let state = "settled";
         if (final.isNat20) state = "nat20";
         else if (final.isNat1) state = "nat1";
@@ -1084,6 +1137,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
    */
   async #animateHero(heroEl, data, { isStale, showCrit, signal }) {
     const diceEl = heroEl.querySelector("[data-fc-dice]");
+    const stageElement = heroEl.querySelector("[data-fc-dsn-stage]") ?? heroEl.querySelector(".fc-hero__altar");
     const verdictEl = heroEl.querySelector("[data-fc-verdict]");
     const naturalEl = heroEl.querySelector("[data-fc-natural]");
     if (verdictEl) verdictEl.hidden = true;
@@ -1095,7 +1149,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     const modeMedal = medal("mode");
     if (modeMedal) this.#pulse(modeMedal);
     playSfx("roll");
-    if (!(await this.#rollDie(diceEl, data, { isStale, showCrit, signal, durationMs: 1100 }))) return false;
+    if (!(await this.#rollDie(diceEl, data, { isStale, showCrit, signal, durationMs: 1100, stageElement }))) return false;
 
     let running = data.take10 ? 10 : (data.natural ?? 0);
     if (naturalEl) {
@@ -1130,6 +1184,15 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (data.total !== null) setNativeD20Value(diceEl, data.total, { pop: true });
     heroEl.classList.remove("is-rolling");
     return !isStale();
+  }
+
+  /** Drops the stage's DSN rolling state and restores Dice So Nice!'s normal play area. */
+  #releaseDsnStage() {
+    for (const el of this.element?.querySelectorAll?.("[data-fc-dsn-stage]") ?? []) {
+      el.classList.remove("is-dsn-rolling");
+      delete el.dataset.fcDsnToken;
+    }
+    releaseDsnConfinement(this.#dsnOwner);
   }
 
   #pulse(el) {
@@ -1240,6 +1303,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
 
   static async #onToggleMinimize() {
     this.fcState.minimized = !this.fcState.minimized;
+    if (this.fcState.minimized) this.#releaseDsnStage();
     this.element?.classList.toggle("is-minimized", this.fcState.minimized);
     await this.#refresh();
     this.#syncPosition();
