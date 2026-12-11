@@ -18,7 +18,7 @@ import { animateRoll3D, isDsnAvailable } from "./dice/dsn-bridge.mjs";
 
 const seenVisualAttempts = new Set();
 
-function handleSessionUpdate(eventType, session) {
+async function handleSessionUpdate(session, eventType) {
   if (!session) {
     closePopup();
     return;
@@ -38,7 +38,7 @@ function handleSessionUpdate(eventType, session) {
     if (eventType === "session_closed") {
       closePopup();
     } else {
-      syncPopupSession(session);
+      await syncPopupSession(session);
     }
   }
 
@@ -56,7 +56,7 @@ function handleSessionUpdate(eventType, session) {
       participant: p,
       session,
     };
-    const claimedByPopup = session.delivery === DELIVERY_MODES.POPUP ? playRollVisual(visualEvent) : false;
+    const claimedByPopup = session.delivery === DELIVERY_MODES.POPUP ? await playRollVisual(visualEvent) : false;
     if (!claimedByPopup && !visualEvent.take10 && visualEvent.rollJSON && isDsnAvailable()) {
       animateRoll3D(visualEvent.rollJSON, { rollerUserId: visualEvent.rollerUserId }).catch(() => {});
     }

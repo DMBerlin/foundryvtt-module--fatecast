@@ -83,7 +83,8 @@ function normalizeParticipant(raw, mode, index) {
     throw new SessionError("INVALID_PARTICIPANT", `Fatecast session: participant #${index} requires id or actorUuid`);
   }
   const defaultRole = mode === CHECK_MODES.HELP ? PARTICIPANT_ROLES.LEADER : PARTICIPANT_ROLES.PARTICIPANT;
-  const role = raw.role ?? defaultRole;
+  const rawRole = raw.role === "target" ? PARTICIPANT_ROLES.PARTICIPANT : raw.role;
+  const role = rawRole ?? defaultRole;
   if (!VALID_ROLES.has(role)) {
     throw new SessionError("INVALID_PARTICIPANT", `Fatecast session: invalid role "${role}"`);
   }
