@@ -1,0 +1,57 @@
+{
+  "FATECAST": {
+    "Title": "Fatecast",
+    "Subtitle": "Solicitador de Testes para Tormenta20",
+    "Controls": {
+      "OpenRequester": "Solicitar Teste (Fatecast)"
+    },
+    "Settings": {
+      "Theme": {
+        "Name": "Tema Visual",
+        "Hint": "Define a aparência do Popup cinematográfico e dos cards do Fatecast.",
+        "DarkFantasy": "Dark Fantasy (Pergaminho & Ouro)",
+        "Native": "Nativo (Foundry v14 / Tormenta20)"
+      },
+      "ChatLogMode": {
+        "Name": "Registro no Chat",
+        "Hint": "Controla como os resultados dos testes são publicados no histórico do chat.",
+        "NativeAndSummary": "Rolagem nativa do T20 + Card resumo Fatecast",
+        "SummaryOnly": "Apenas Card resumo Fatecast",
+        "NativeOnly": "Apenas rolagem nativa do T20"
+      },
+      "Nat20Rule": {
+        "Name": "20 Natural / 1 Natural em Perícias",
+        "Hint": "Resistências sempre seguem sucesso/falha automática (T20 JDA). Esta opção controla perícias e atributos.",
+        "HighlightOnly": "Apenas destaque visual e sonoro (RAW T20)",
+        "AutoSuccessFailure": "Sucesso automático no 20 / Falha automática no 1"
+      },
+      "MuteAudio": {
+        "Name": "Silenciar Efeitos Sonoros",
+        "Hint": "Desativa os efeitos sonoros do Fatecast apenas para este cliente."
+      },
+      "UseDiceSoNice": {
+        "Name": "Usar Dice So Nice! no Popup",
+        "Hint": "Quando ativo, rola o dado 3D personalizado do jogador via Dice So Nice! antes de empilhar os bônus."
+      }
+    },
+    "Modes": {
+      "Individual": "Teste Individual",
+      "Group": "Esforço em Grupo",
+      "Help": "Teste com Ajuda",
+      "Opposed": "Teste Oposto",
+      "Extended": "Teste Estendido"
+    },
+    "Delivery": {
+      "Popup": "Popup Cinematográfico (BG3)",
+      "Chat": "Somente Chat"
+    },
+    "Verdict": {
+      "Success": "Sucesso",
+      "Failure": "Falha",
+      "CriticalSuccess": "Sucesso Crítico",
+      "CriticalFailure": "Falha Crítica",
+      "Recorded": "Resultado Registrado",
+      "Tie": "Empate Técnico"
+    }
+  }
+}

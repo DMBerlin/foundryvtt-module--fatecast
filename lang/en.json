@@ -1,0 +1,57 @@
+{
+  "FATECAST": {
+    "Title": "Fatecast",
+    "Subtitle": "Check Requester for Tormenta20",
+    "Controls": {
+      "OpenRequester": "Request Check (Fatecast)"
+    },
+    "Settings": {
+      "Theme": {
+        "Name": "Visual Theme",
+        "Hint": "Choose the look of the cinematic Popup and Fatecast chat cards.",
+        "DarkFantasy": "Dark Fantasy (Parchment & Gold)",
+        "Native": "Native (Foundry v14 / Tormenta20)"
+      },
+      "ChatLogMode": {
+        "Name": "Chat Log Output",
+        "Hint": "Controls how completed checks are posted to the chat log.",
+        "NativeAndSummary": "Native T20 roll + Fatecast summary card",
+        "SummaryOnly": "Fatecast summary card only",
+        "NativeOnly": "Native T20 roll only"
+      },
+      "Nat20Rule": {
+        "Name": "Natural 20 / Natural 1 on Skills",
+        "Hint": "Saving throws always use automatic success/failure (T20 JDA). This option controls skills and ability checks.",
+        "HighlightOnly": "Visual & audio highlight only (RAW T20)",
+        "AutoSuccessFailure": "Auto-success on 20 / Auto-failure on 1"
+      },
+      "MuteAudio": {
+        "Name": "Mute Sound Effects",
+        "Hint": "Disables Fatecast sound effects for this client only."
+      },
+      "UseDiceSoNice": {
+        "Name": "Use Dice So Nice! in Popup",
+        "Hint": "When enabled, rolls the player's customized 3D die via Dice So Nice! before stacking modifiers."
+      }
+    },
+    "Modes": {
+      "Individual": "Individual Check",
+      "Group": "Group Effort",
+      "Help": "Check with Help",
+      "Opposed": "Opposed Check",
+      "Extended": "Extended Check"
+    },
+    "Delivery": {
+      "Popup": "Cinematic Popup (BG3)",
+      "Chat": "Chat Only"
+    },
+    "Verdict": {
+      "Success": "Success",
+      "Failure": "Failure",
+      "CriticalSuccess": "Critical Success",
+      "CriticalFailure": "Critical Failure",
+      "Recorded": "Result Recorded",
+      "Tie": "Technical Tie"
+    }
+  }
+}

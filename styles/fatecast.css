@@ -1,0 +1,24 @@
+/* Fatecast — Design Tokens & Themes (Dark Fantasy default + Native fallback) */
+
+:root {
+  --fc-bg: #161311;
+  --fc-surface: #211c18;
+  --fc-border: #8c6d3f;
+  --fc-accent: #d4a656;
+  --fc-text: #f0e6d2;
+  --fc-muted: #b5a68e;
+  --fc-success: #5fb878;
+  --fc-failure: #c94a4a;
+  --fc-crit: #f2c94c;
+  --fc-radius: 10px;
+  --fc-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
+}
+
+.fatecast-theme-native {
+  --fc-bg: var(--color-cool-5, #1e1e24);
+  --fc-surface: var(--color-cool-4, #2b2b33);
+  --fc-border: var(--color-border-dark-primary, #4b4a44);
+  --fc-accent: var(--color-warm-2, #ff6400);
+  --fc-text: var(--color-text-light-primary, #f0f0e0);
+  --fc-muted: var(--color-text-light-secondary, #b5b3a4);
+}
