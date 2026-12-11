@@ -6,6 +6,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e e
 
 ## Unreleased
 
+## v0.1.0 - 2026-12-11
+
+**Compatibilidade:** Foundry VTT (mínimo 14, verificado 14.370) · Tormenta20 (mínimo 1.6.6, verificado 1.6.7)
+
 ### Added
 - Estrutura inicial do módulo Fatecast para Foundry VTT v14 e Tormenta20 (`1.6.6–1.6.7`).
 - Especificação técnica em `docs/BLUEPRINT.md` alinhada após review adversário multi-modelo.
