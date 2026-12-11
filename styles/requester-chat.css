@@ -27,13 +27,32 @@
 /* ------------------------------------------------------------------ */
 
 .fatecast-requester-app {
-  min-width: 520px;
+  min-width: min(520px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 36px);
   color: var(--fcx-text);
+  container-type: inline-size;
+}
+
+.fatecast-requester-app:not(.minimized) {
+  min-height: min(460px, calc(100vh - 48px));
+}
+
+.fatecast-requester-app.minimized {
+  min-height: 0 !important;
+  height: auto !important;
+  max-height: none;
+}
+
+.fatecast-requester-app.minimized .window-content,
+.fatecast-requester-app.minimized .window-resize-handle {
+  display: none !important;
 }
 
 .fatecast-requester-app .window-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
   grid-template-areas:
     "check targets"
     "rules targets"
@@ -43,16 +62,20 @@
   background: var(--fcx-bg);
   color: var(--fcx-text);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .fatecast-requester-app .fc-req-check { grid-area: check; }
 .fatecast-requester-app .fc-req-rules { grid-area: rules; }
 .fatecast-requester-app .fc-req-targets { grid-area: targets; }
-.fatecast-requester-app .fc-req-footer { grid-area: footer; }
+.fatecast-requester-app .fc-req-footer {
+  grid-area: footer;
+}
 
-@media (max-width: 720px) {
+@container (max-width: 680px) {
   .fatecast-requester-app .window-content {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
     grid-template-areas: "check" "rules" "targets" "footer";
   }
 }
@@ -164,20 +187,24 @@
 
 /* Segmented toggles */
 .fatecast-requester-app .fc-segmented {
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid var(--fcx-line);
   border-radius: var(--fcx-radius-sm);
 }
 
 .fatecast-requester-app .fc-segmented > button {
-  flex: 1 1 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   text-align: center;
   white-space: nowrap;
+  min-width: 0;
   min-height: 2rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.82rem;
   border: none;
   border-radius: 0;
   border-right: 1px solid var(--fcx-line);
@@ -188,11 +215,48 @@
 }
 
 .fatecast-requester-app .fc-segmented--wrap {
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-flow: row;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 0.3rem;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  overflow: visible;
 }
 
 .fatecast-requester-app .fc-segmented--wrap > button {
-  flex: 1 1 auto;
+  border: 1px solid var(--fcx-line);
+  border-radius: var(--fcx-radius-sm);
+  background: color-mix(in srgb, var(--fcx-bg) 82%, transparent);
+}
+
+.fatecast-requester-app .fc-segmented--wrap > button:last-child {
+  border-right: 1px solid var(--fcx-line);
+}
+
+.fatecast-requester-app .fc-segmented--wrap > button.is-active {
+  background: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+  color: var(--fcx-bg);
+}
+
+.fatecast-requester-app .fc-roll-modes {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@container (max-width: 520px) {
+  .fatecast-requester-app .fc-roll-modes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fatecast-requester-app .fc-target-quick {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .fatecast-requester-app .fc-target-quick > button:last-child {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Skill picker */

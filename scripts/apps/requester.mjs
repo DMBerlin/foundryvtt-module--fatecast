@@ -159,8 +159,9 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       title: "FATECAST.Requester.WindowTitle",
       icon: "fa-solid fa-dice-d20",
       resizable: true,
+      minimizable: true,
     },
-    position: { width: 820, height: "auto" },
+    position: { width: 840, height: "auto" },
     actions: {
       pickResistance: FatecastRequesterApp._onPickResistance,
       setMode: FatecastRequesterApp._onSetMode,

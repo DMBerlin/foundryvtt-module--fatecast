@@ -302,12 +302,33 @@
 
 .fatecast-popup.is-minimized {
   border-radius: 999px;
+  min-height: 0 !important;
+  height: auto !important;
 }
 
 .fatecast-popup.is-minimized .fc-stage,
 .fatecast-popup.is-minimized .fc-controls,
-.fatecast-popup.is-minimized .fc-gmbar {
-  display: none;
+.fatecast-popup.is-minimized .fc-gmbar,
+.fatecast-popup.is-minimized .window-resize-handle {
+  display: none !important;
+}
+
+.fatecast-popup {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  container-type: inline-size;
+}
+
+.fatecast-popup .window-content {
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@container (max-width: 540px) {
+  .fatecast-popup .fc-opposed {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .fatecast-popup.is-minimized .window-content {
