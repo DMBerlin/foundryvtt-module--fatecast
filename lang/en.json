@@ -52,6 +52,78 @@
       "CriticalFailure": "Critical Failure",
       "Recorded": "Result Recorded",
       "Tie": "Technical Tie"
+    },
+    "Popup": {
+      "Minimize": "Minimize",
+      "Restore": "Restore",
+      "Progress": "{done}/{total}",
+      "ProgressLabel": "Completed checks",
+      "Waiting": "Waiting for {name}…",
+      "Spectating": "Watching the check",
+      "Complete": "All results are in",
+      "Leader": "Leader",
+      "Roll": "Roll",
+      "Take10Action": "Take 10",
+      "Rolling": "Rolling…",
+      "Badge": {
+        "DC": "DC",
+        "Sealed": "Sealed DC",
+        "Open": "Open Check",
+        "Modifier": "Modifier"
+      },
+      "Situational": {
+        "Label": "Situational",
+        "Hint": "Shift+click adjusts by 5",
+        "Decrease": "Decrease situational modifier",
+        "Increase": "Increase situational modifier"
+      },
+      "RollMode": {
+        "Label": "Roll mode",
+        "Normal": "Normal",
+        "Advantage": "Best of 2",
+        "Disadvantage": "Worst of 2",
+        "Take10": "Take 10"
+      },
+      "Status": {
+        "Pending": "Awaiting roll",
+        "Rolling": "Rolling",
+        "Rolled": "Rolled",
+        "Skipped": "Skipped"
+      },
+      "Stack": {
+        "Natural": "Die",
+        "Base": "Modifier",
+        "Help": "Help",
+        "Situational": "Situational",
+        "Total": "Total"
+      },
+      "Group": {
+        "Summary": "Group",
+        "Passed": "{count} passed",
+        "Failed": "{count} failed",
+        "Pending": "{count} pending"
+      },
+      "Help": {
+        "Phase1": "Phase 1: Helpers",
+        "Phase2": "Phase 2: Leader",
+        "Helpers": "Helpers",
+        "HelperDc": "vs DC {dc}",
+        "Contribution": "+{bonus}",
+        "Total": "Help bonus",
+        "Locked": "Help locked",
+        "NoHelpers": "No helpers in this check."
+      },
+      "GM": {
+        "Label": "Game Master",
+        "Skip": "Skip",
+        "RollFor": "Roll for player",
+        "AdvanceHelp": "Lock help & advance",
+        "CloseAll": "Close for all"
+      },
+      "Errors": {
+        "RequestFailed": "Fatecast: the roll request could not be delivered to the GM.",
+        "ActionFailed": "Fatecast: the GM action failed."
+      }
     }
   }
 }

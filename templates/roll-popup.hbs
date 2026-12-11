@@ -1,0 +1,120 @@
+<section class="fc-stage fc-stage--{{layout}}" data-fc-stage>
+  {{#if isHero}}
+  <div class="fc-hero {{hero.statusCls}}" data-fc-hero="{{hero.id}}">
+    <div class="fc-hero__identity">
+      <div class="fc-portrait"><img src="{{hero.img}}" alt="{{hero.name}}"></div>
+      <div class="fc-hero__names">
+        <h3 class="fc-hero__name">{{hero.name}}</h3>
+        <p class="fc-hero__check">{{checkLabel}}</p>
+      </div>
+      <div class="fc-dc-badge fc-dc-badge--{{dcBadge.kind}}">
+        {{#if dcBadge.sealed}}<i class="fa-solid fa-lock" aria-hidden="true"></i>{{/if}}
+        <span class="fc-dc-badge__label">{{dcBadge.label}}</span>
+        <span class="fc-dc-badge__value">{{dcBadge.value}}</span>
+      </div>
+    </div>
+
+    <div class="fc-hero__mods">
+      <span class="fc-pill fc-pill--base">
+        <span class="fc-pill__label">{{localize "FATECAST.Popup.Badge.Modifier"}}</span>
+        <strong class="fc-pill__value">{{hero.modifierText}}</strong>
+      </span>
+      {{#each hero.helpBadges}}
+      <span class="fc-pill fc-pill--help">
+        <span class="fc-pill__label">{{name}}</span>
+        <strong class="fc-pill__value">{{text}}</strong>
+      </span>
+      {{/each}}
+      {{#if hero.hasHelp}}
+      <span class="fc-pill fc-pill--help-total is-locked">
+        <i class="fa-solid fa-lock" aria-hidden="true"></i>
+        <span class="fc-pill__label">{{localize "FATECAST.Popup.Help.Locked"}}</span>
+        <strong class="fc-pill__value">{{hero.helpTotalText}}</strong>
+      </span>
+      {{/if}}
+    </div>
+
+    <div class="fc-hero__arena">
+      <div class="fc-hero__dice" data-fc-dice>{{{hero.d20Html}}}</div>
+      <ol class="fc-stack {{#if hero.revealed}}is-revealed{{/if}}" data-fc-stack>
+        {{#each hero.stack}}
+        <li class="fc-stack__step fc-stack__step--{{key}} {{#if visible}}is-visible{{/if}}" data-fc-step="{{key}}">
+          <span class="fc-stack__label">{{label}}</span>
+          <span class="fc-stack__value" data-fc-step-value>{{valueText}}</span>
+        </li>
+        {{/each}}
+      </ol>
+    </div>
+
+    <div class="fc-verdict {{hero.verdict.cls}}" data-fc-verdict role="status" aria-live="polite" {{#unless hero.verdict}}hidden{{/unless}}>
+      {{#if hero.verdict}}<span class="fc-verdict__label">{{hero.verdict.label}}</span>{{/if}}
+    </div>
+  </div>
+  {{/if}}
+
+  {{#if isGrid}}
+  {{#if isHelp}}
+  <div class="fc-help-bar">
+    <div class="fc-help-bar__info">
+      <span class="fc-help-bar__title">{{localize "FATECAST.Popup.Help.Helpers"}}</span>
+      <span class="fc-help-bar__dc">{{helpDcText}}</span>
+    </div>
+    <div class="fc-help-bar__total">
+      <span class="fc-pill__label">{{localize "FATECAST.Popup.Help.Total"}}</span>
+      <strong class="fc-help-bar__value">{{helpTotalText}}</strong>
+    </div>
+  </div>
+  {{#if noHelpers}}<p class="fc-empty">{{localize "FATECAST.Popup.Help.NoHelpers"}}</p>{{/if}}
+  {{/if}}
+
+  {{#if groupSummary}}
+  <div class="fc-group-summary">
+    <span class="fc-group-summary__label">{{localize "FATECAST.Popup.Group.Summary"}}</span>
+    <span class="fc-group-summary__stat is-success">{{groupSummary.passedText}}</span>
+    <span class="fc-group-summary__stat is-failure">{{groupSummary.failedText}}</span>
+    <span class="fc-group-summary__stat is-pending">{{groupSummary.pendingText}}</span>
+    {{#if groupSummary.result}}<span class="fc-verdict fc-verdict--compact {{groupSummary.result.cls}}">{{groupSummary.result.label}}</span>{{/if}}
+  </div>
+  {{/if}}
+
+  <div class="fc-grid">
+    {{#each cards}}
+    <article class="fc-card {{statusCls}} {{#if revealed}}is-revealed{{/if}}" data-fc-card="{{id}}">
+      <img class="fc-card__portrait" src="{{img}}" alt="">
+      <div class="fc-card__body">
+        <h4 class="fc-card__name">{{name}}</h4>
+        <span class="fc-card__mod">{{modifierText}}</span>
+        <span class="fc-card__status">{{statusLabel}}</span>
+      </div>
+      <div class="fc-card__dice" data-fc-dice>{{{d20Html}}}</div>
+      <div class="fc-card__result">
+        <strong class="fc-card__total" data-fc-card-total>{{totalText}}</strong>
+        {{#if verdict}}<span class="fc-card__verdict {{verdict.cls}}">{{verdict.label}}</span>{{/if}}
+        {{#if contributionText}}<span class="fc-contrib {{contributionCls}}">{{contributionText}}</span>{{/if}}
+      </div>
+      {{#if showRoll}}
+      <button type="button" class="fc-btn fc-card__roll" data-action="roll" data-participant-id="{{id}}" {{#unless canRoll}}disabled{{/unless}}>
+        <i class="fa-solid fa-dice-d20" aria-hidden="true"></i> {{localize "FATECAST.Popup.Roll"}}
+      </button>
+      {{/if}}
+      {{#if canGm}}
+      <div class="fc-card__gm">
+        <button type="button" class="fc-icon-btn" data-action="gmRollFor" data-participant-id="{{id}}" title="{{localize "FATECAST.Popup.GM.RollFor"}}" aria-label="{{localize "FATECAST.Popup.GM.RollFor"}}"><i class="fa-solid fa-dice" aria-hidden="true"></i></button>
+        <button type="button" class="fc-icon-btn" data-action="gmSkip" data-participant-id="{{id}}" title="{{localize "FATECAST.Popup.GM.Skip"}}" aria-label="{{localize "FATECAST.Popup.GM.Skip"}}"><i class="fa-solid fa-forward" aria-hidden="true"></i></button>
+      </div>
+      {{/if}}
+    </article>
+    {{/each}}
+  </div>
+
+  {{#if leader}}
+  <div class="fc-leader-preview">
+    <img class="fc-card__portrait" src="{{leader.img}}" alt="">
+    <span class="fc-leader-preview__label">{{localize "FATECAST.Popup.Leader"}}</span>
+    <strong class="fc-leader-preview__name">{{leader.name}}</strong>
+    <span class="fc-pill fc-pill--base"><strong class="fc-pill__value">{{leader.modifierText}}</strong></span>
+    <span class="fc-pill fc-pill--help-total"><strong class="fc-pill__value">{{helpTotalText}}</strong></span>
+  </div>
+  {{/if}}
+  {{/if}}
+</section>

@@ -1,0 +1,13 @@
+<header class="fc-header {{#if minimized}}is-minimized{{/if}}">
+  <span class="fc-header__sigil" aria-hidden="true"><i class="fa-solid fa-dice-d20"></i></span>
+  <div class="fc-header__titles">
+    <span class="fc-header__mode">{{modeLabel}}{{#if phaseLabel}} · {{phaseLabel}}{{/if}}</span>
+    <h2 class="fc-header__title">{{title}}</h2>
+  </div>
+  <span class="fc-header__progress" title="{{localize "FATECAST.Popup.ProgressLabel"}}">{{progressText}}</span>
+  <button type="button" class="fc-icon-btn fc-header__toggle" data-action="toggleMinimize"
+          title="{{toggleLabel}}" aria-label="{{toggleLabel}}" aria-expanded="{{#if minimized}}false{{else}}true{{/if}}">
+    <i class="fa-solid {{toggleIcon}}" aria-hidden="true"></i>
+    {{#if minimized}}<span class="fc-header__restore">{{localize "FATECAST.Popup.Restore"}}</span>{{/if}}
+  </button>
+</header>

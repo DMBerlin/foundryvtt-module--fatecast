@@ -52,6 +52,78 @@
       "CriticalFailure": "Falha Crítica",
       "Recorded": "Resultado Registrado",
       "Tie": "Empate Técnico"
+    },
+    "Popup": {
+      "Minimize": "Minimizar",
+      "Restore": "Restaurar",
+      "Progress": "{done}/{total}",
+      "ProgressLabel": "Testes concluídos",
+      "Waiting": "Aguardando {name}…",
+      "Spectating": "Acompanhando o teste",
+      "Complete": "Todos os resultados chegaram",
+      "Leader": "Líder",
+      "Roll": "Rolar",
+      "Take10Action": "Escolher 10",
+      "Rolling": "Rolando…",
+      "Badge": {
+        "DC": "CD",
+        "Sealed": "CD Selada",
+        "Open": "Teste Aberto",
+        "Modifier": "Modificador"
+      },
+      "Situational": {
+        "Label": "Situacional",
+        "Hint": "Shift+clique ajusta de 5 em 5",
+        "Decrease": "Diminuir modificador situacional",
+        "Increase": "Aumentar modificador situacional"
+      },
+      "RollMode": {
+        "Label": "Modo de rolagem",
+        "Normal": "Normal",
+        "Advantage": "Melhor de 2",
+        "Disadvantage": "Pior de 2",
+        "Take10": "Escolher 10"
+      },
+      "Status": {
+        "Pending": "Aguardando rolagem",
+        "Rolling": "Rolando",
+        "Rolled": "Rolado",
+        "Skipped": "Pulado"
+      },
+      "Stack": {
+        "Natural": "Dado",
+        "Base": "Modificador",
+        "Help": "Ajuda",
+        "Situational": "Situacional",
+        "Total": "Total"
+      },
+      "Group": {
+        "Summary": "Grupo",
+        "Passed": "{count} sucessos",
+        "Failed": "{count} falhas",
+        "Pending": "{count} pendentes"
+      },
+      "Help": {
+        "Phase1": "Fase 1: Ajudantes",
+        "Phase2": "Fase 2: Líder",
+        "Helpers": "Ajudantes",
+        "HelperDc": "contra CD {dc}",
+        "Contribution": "+{bonus}",
+        "Total": "Bônus de ajuda",
+        "Locked": "Ajuda travada",
+        "NoHelpers": "Nenhum ajudante neste teste."
+      },
+      "GM": {
+        "Label": "Mestre",
+        "Skip": "Pular",
+        "RollFor": "Rolar pelo jogador",
+        "AdvanceHelp": "Travar ajuda e avançar",
+        "CloseAll": "Fechar para todos"
+      },
+      "Errors": {
+        "RequestFailed": "Fatecast: não foi possível enviar a rolagem ao Mestre.",
+        "ActionFailed": "Fatecast: a ação do Mestre falhou."
+      }
     }
   }
 }
