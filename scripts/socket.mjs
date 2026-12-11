@@ -2,7 +2,7 @@
 // broadcasts only player-safe projections over game.socket.
 import { MODULE_ID, NAT20_RULES, SETTINGS, SOCKET_NAME } from "./constants.mjs";
 import { SessionManager } from "./session.mjs";
-import { canUserRollForActor, evaluateActorRoll, resolveActor } from "./t20/adapter.mjs";
+import { canUserRollForActor, evaluateActorRoll, prepareActorCheck, resolveActor } from "./t20/adapter.mjs";
 
 export const QUERIES = Object.freeze({
   REQUEST_ROLL: `${MODULE_ID}.requestRoll`,
@@ -210,15 +210,64 @@ export function initTransport({ onUpdate } = {}) {
   return manager;
 }
 
-export function startSession(config) {
+function normalizeActionOptions(args = {}) {
+  const nested = args.options && typeof args.options === "object" ? args.options : {};
+  const rollMode = nested.rollMode ?? args.rollMode;
+  const rawSituational = nested.situationalBonus ?? nested.situational ?? args.situationalBonus ?? args.situational;
+  const rawTake10 = nested.take10 ?? args.take10;
+  const out = { ...nested };
+  if (rawSituational !== undefined) out.situationalBonus = rawSituational;
+  if (rollMode !== undefined) {
+    out.rollMode = rollMode === "take10" ? "normal" : rollMode;
+  }
+  if (rawTake10 !== undefined || rollMode === "take10") {
+    out.take10 = Boolean(rawTake10 ?? rollMode === "take10");
+  }
+  return out;
+}
+
+export async function startSession(config) {
   if (!isActiveGM()) throw new Error("Fatecast: only the active GM can start a session");
   const mgr = ensureManager();
-  const session = mgr.createSession(config);
+  const enriched = { ...config };
+  if (Array.isArray(config?.participants)) {
+    const checkType = config.checkType ?? (config.skillKey ? "skill" : "attribute");
+    const preparedParticipants = [];
+    for (const p of config.participants) {
+      let baseModifier = p.baseModifier ?? null;
+      let untrainedBlocked = Boolean(p.untrainedBlocked);
+      let label = enriched.label ?? null;
+      try {
+        const actor = await resolveActor(p.tokenUuid || p.actorUuid || p.id);
+        if (actor) {
+          const check = prepareActorCheck(actor, {
+            skillKey: checkType === "attribute" ? null : (p.skillKey ?? config.skillKey ?? null),
+            attributeKey: p.attributeKey ?? config.attributeKey ?? null,
+          });
+          if (baseModifier === null) baseModifier = check.baseModifier;
+          untrainedBlocked = check.untrainedBlocked;
+          if (!label) label = check.label;
+        }
+      } catch {
+        // Keep participant defaults if preview fails for an actor.
+      }
+      if (label && !enriched.label) enriched.label = label;
+      preparedParticipants.push({
+        ...p,
+        baseModifier: baseModifier ?? 0,
+        untrainedBlocked,
+      });
+    }
+    enriched.participants = preparedParticipants;
+  }
+  const session = mgr.createSession(enriched);
   broadcastSession(session, "session_created");
   return mgr.projectFor(session, { isGM: true });
 }
 
-export async function requestRoll({ sessionId, participantId, attemptId = null, options = {} } = {}) {
+export async function requestRoll(args = {}) {
+  const { sessionId, participantId, attemptId = null } = args;
+  const options = normalizeActionOptions(args);
   const response = await query(QUERIES.REQUEST_ROLL, {
     sessionId,
     participantId,
@@ -229,7 +278,9 @@ export async function requestRoll({ sessionId, participantId, attemptId = null, 
   return response;
 }
 
-export async function gmAction({ sessionId, action, participantId = null, options = {} } = {}) {
+export async function gmAction(args = {}) {
+  const { sessionId, action, participantId = null } = args;
+  const options = normalizeActionOptions(args);
   const response = await query(QUERIES.GM_ACTION, { sessionId, action, participantId, options });
   if (response?.ok && response.session) applyLocal(SOCKET_EVENTS.SESSION_UPDATE, response.session);
   return response;

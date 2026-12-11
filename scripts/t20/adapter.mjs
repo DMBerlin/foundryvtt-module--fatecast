@@ -336,3 +336,119 @@ export async function evaluateActorRoll(actor, options = {}) {
 export function canUserRollForActor(actor, user) {
   return Boolean(user?.isGM || actor?.testUserPermission?.(user, "OWNER"));
 }
+
+function localizeText(keyOrText) {
+  if (!keyOrText) return "";
+  const i18n = globalThis.game?.i18n;
+  if (i18n?.has?.(keyOrText)) return i18n.localize(keyOrText);
+  return String(keyOrText);
+}
+
+export function listSkillChoices() {
+  const skills = getT20Skills();
+  const resistanceKeys = new Set(getT20Resistances());
+  return Object.entries(skills)
+    .filter(([key]) => key !== "ofic")
+    .map(([key, def]) => ({
+      key,
+      label: localizeText(def?.label ?? key),
+      defaultAttribute: def?.atributo ?? null,
+      isResistance: resistanceKeys.has(key),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+}
+
+export function listAttributeChoices() {
+  const attrs = getT20Attributes();
+  return Object.entries(attrs).map(([key, def]) => ({
+    key,
+    label: localizeText(typeof def === "string" ? def : def?.label ?? key.toUpperCase()),
+  }));
+}
+
+export function getSelectableTargets() {
+  const game = globalThis.game;
+  const canvas = globalThis.canvas;
+  const results = [];
+  const seenActorIds = new Set();
+  const seenIds = new Set();
+
+  const controlled = canvas?.tokens?.controlled ?? [];
+  const controlledActorIds = new Set(controlled.map((t) => t.actor?.id).filter(Boolean));
+
+  const getOwners = (actor) => {
+    if (!actor || !game?.users) return [];
+    const ids = [];
+    for (const u of game.users) {
+      if (u.isGM) continue;
+      if (typeof actor.testUserPermission === "function" && actor.testUserPermission(u, "OWNER")) {
+        ids.push(u.id);
+      }
+    }
+    return ids;
+  };
+
+  const isConnectedOwner = (ownerIds) =>
+    ownerIds.some((id) => Boolean(game?.users?.get?.(id)?.active));
+
+  for (const token of controlled) {
+    const doc = token.document;
+    const actor = token.actor;
+    if (!doc || !actor) continue;
+    const isLinked = Boolean(doc.actorLink);
+    const id = isLinked ? actor.uuid : doc.uuid;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    if (isLinked) seenActorIds.add(actor.id);
+    const ownerUserIds = getOwners(actor);
+    results.push({
+      id,
+      actorUuid: actor.uuid,
+      tokenUuid: isLinked ? null : doc.uuid,
+      name: doc.name || actor.name || "?",
+      img: doc.texture?.src || actor.img || "icons/svg/mystery-man.svg",
+      isPC: actor.type === "character" && (actor.hasPlayerOwner || ownerUserIds.length > 0),
+      isConnected: isConnectedOwner(ownerUserIds),
+      isSelected: true,
+      ownerUserIds,
+    });
+  }
+
+  for (const actor of game?.actors ?? []) {
+    if (actor.type !== "character") continue;
+    if (seenActorIds.has(actor.id)) continue;
+    const ownerUserIds = getOwners(actor);
+    if (!actor.hasPlayerOwner && ownerUserIds.length === 0) continue;
+    seenActorIds.add(actor.id);
+    seenIds.add(actor.uuid);
+    results.push({
+      id: actor.uuid,
+      actorUuid: actor.uuid,
+      tokenUuid: null,
+      name: actor.name || "?",
+      img: actor.img || "icons/svg/mystery-man.svg",
+      isPC: true,
+      isConnected: isConnectedOwner(ownerUserIds),
+      isSelected: controlledActorIds.has(actor.id),
+      ownerUserIds,
+    });
+  }
+
+  return results;
+}
+
+export async function previewParticipantModifier(target, { checkType = "skill", skillKey = null, attributeKey = null } = {}) {
+  const actor = await resolveActor(target?.tokenUuid || target?.actorUuid || target?.id);
+  if (!actor) return null;
+  const effectiveSkill = checkType === "attribute" ? null : skillKey;
+  const prepared = prepareActorCheck(actor, {
+    skillKey: effectiveSkill,
+    attributeKey: attributeKey || null,
+  });
+  return {
+    total: prepared.baseModifier,
+    attributeKey: prepared.attributeKey,
+    untrainedBlocked: prepared.untrainedBlocked,
+    label: prepared.label,
+  };
+}

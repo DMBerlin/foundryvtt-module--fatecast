@@ -38,7 +38,9 @@
     "scripts/fatecast.mjs"
   ],
   "styles": [
-    "styles/fatecast.css"
+    "styles/fatecast.css",
+    "styles/requester-chat.css",
+    "styles/popup.css"
   ],
   "languages": [
     {
