@@ -61,15 +61,47 @@ function cloneAppearance(flag) {
   }
 }
 
+function contrastColorFor(hex) {
+  const clean = String(hex ?? "").replace(/^#/, "");
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return "#FFFFFF";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+  return yiq >= 128 ? "#000000" : "#FFFFFF";
+}
+
+function defaultGlobalAppearance(user) {
+  const rawColor = user?.color?.toString?.() ?? (typeof user?.color === "string" ? user.color : null);
+  const diceColor = rawColor && /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : "#000000";
+  return {
+    labelColor: contrastColorFor(diceColor),
+    diceColor,
+    outlineColor: diceColor,
+    edgeColor: diceColor,
+    texture: "none",
+    material: "auto",
+    font: "auto",
+    colorset: "custom",
+    system: "standard",
+  };
+}
+
 /**
- * The target user's saved appearance, or that user's defaults (`{ global: {} }`) when they never
- * saved one. Only an omitted or unknown `userId` falls back to the viewer's appearance.
+ * The target user's saved appearance merged over DSN's per-user defaults (using `user.color`
+ * when no custom preset is saved). Only an omitted or unknown `userId` falls back to the viewer.
  */
 function appearanceFor(userId) {
   const game = globalThis.game;
   const target = userId ? (game?.users?.get?.(userId) ?? null) : null;
-  const flag = (target ?? game?.user)?.getFlag?.(DSN_ID, "appearance");
-  return cloneAppearance(flag && typeof flag === "object" ? flag : { global: {} });
+  const user = target ?? game?.user ?? null;
+  const defaults = { global: defaultGlobalAppearance(user) };
+  const flag = user?.getFlag?.(DSN_ID, "appearance");
+  if (!flag || typeof flag !== "object") return defaults;
+  const saved = cloneAppearance(flag);
+  const merged = { ...saved, global: { ...defaults.global, ...(saved.global && typeof saved.global === "object" ? saved.global : {}) } };
+  delete merged.dimensions;
+  return merged;
 }
 
 function maxScaleOf(object) {
@@ -185,7 +217,15 @@ export function mountDsnPreview(
     const { diceScene } = state;
     const uniforms = globalThis.game?.dice3d?.uniforms;
     if (uniforms?.time) uniforms.time.value = (globalThis.performance?.now?.() ?? Date.now()) / 1000;
-    diceScene.renderer.render(diceScene.scene, diceScene.camera);
+    // DSN's selective-bloom fragment shader paints non-emissive faces solid black when globalBloom > 0.5.
+    const bloomUniform = uniforms?.globalBloom;
+    const prevBloom = bloomUniform ? bloomUniform.value : undefined;
+    if (bloomUniform) bloomUniform.value = 0;
+    try {
+      diceScene.renderer.render(diceScene.scene, diceScene.camera);
+    } finally {
+      if (bloomUniform) bloomUniform.value = prevBloom;
+    }
   };
 
   const frame = (now) => {
@@ -443,6 +483,9 @@ export function mountDsnPreview(
 
       const scopedTextureCache = diceScene.renderer?.scopedTextureCache;
       if (!scopedTextureCache) throw new Error("no texture cache");
+      if (scopedTextureCache.textureCube && !diceScene.scene.environment) {
+        diceScene.scene.environment = scopedTextureCache.textureCube;
+      }
 
       const created = new Promise((resolve) => resolve(DiceFactory.create(scopedTextureCache, "d20", appearance)));
       created.catch(() => {});

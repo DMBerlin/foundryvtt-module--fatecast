@@ -315,7 +315,8 @@ test("mountDsnPreview mounts the target user's d20, framed and centered, and spi
   const [scene] = ctx.spies.scenes;
   assert.equal(scene.container, host);
   assert.deepEqual(scene.config, { rendererCacheKey: "fatecast-preview", dimensions: { width: 300, height: 240 }, scale: 60, autoscale: false });
-  assert.deepEqual(ctx.spies.appearances, [[appearance, "d20"]]);
+  assert.equal(ctx.spies.appearances[0][0].global.colorset, "fire");
+  assert.equal(ctx.spies.appearances[0][1], "d20");
   assert.equal(ctx.spies.creates[0][0], scene.renderer.scopedTextureCache);
   assert.equal(ctx.spies.creates[0][1], "d20");
   assert.equal(scene.renderer.domElement.parentNode, host);
@@ -338,24 +339,48 @@ test("mountDsnPreview mounts the target user's d20, framed and centered, and spi
   preview.destroy();
 });
 
-test("mountDsnPreview falls back to the current user's appearance only for an unknown user, then to an empty one", async () => {
+test("mountDsnPreview falls back to the current user's appearance only for an unknown user, then to defaults", async () => {
   const mine = { global: { colorset: "ice" } };
   const ctx = setup({ users: { me: mine } });
   await mountDsnPreview(ctx.container, { userId: "ghost" }).ready;
-  assert.deepEqual(ctx.spies.appearances[0][0], mine);
+  assert.equal(ctx.spies.appearances[0][0].global.colorset, "ice");
   await mountDsnPreview(ctx.container).ready;
-  assert.deepEqual(ctx.spies.appearances[1][0], mine);
+  assert.equal(ctx.spies.appearances[1][0].global.colorset, "ice");
 
   const bare = setup();
   await mountDsnPreview(bare.container).ready;
-  assert.deepEqual(bare.spies.appearances[0][0], { global: {} });
+  assert.equal(bare.spies.appearances[0][0].global.colorset, "custom");
+  assert.equal(bare.spies.appearances[0][0].global.system, "standard");
 });
 
-test("a known user without a saved appearance gets their own defaults, not the viewer's", async () => {
+test("a known user without a saved appearance gets their own color defaults, not the viewer's", async () => {
   const ctx = setup({ users: { me: { global: { colorset: "ice" } }, remote: undefined } });
+  const remoteUser = globalThis.game.users.get("remote");
+  remoteUser.color = "#6e22a3";
   const preview = mountDsnPreview(ctx.container, { userId: "remote" });
   assert.equal(await preview.ready, true);
-  assert.deepEqual(ctx.spies.appearances[0][0], { global: {} });
+  assert.equal(ctx.spies.appearances[0][0].global.colorset, "custom");
+  assert.equal(ctx.spies.appearances[0][0].global.diceColor, "#6e22a3");
+  assert.equal(ctx.spies.appearances[0][0].global.labelColor, "#FFFFFF");
+  preview.destroy();
+});
+
+test("mountDsnPreview zeroes globalBloom during render and restores it afterward", async () => {
+  const ctx = setup();
+  ctx.dice3d.uniforms = { time: { value: 0 }, globalBloom: { value: 1 } };
+  const seenBloomValues = [];
+  const origMakeRenderer = ctx.spies;
+  const preview = mountDsnPreview(ctx.container);
+  assert.equal(await preview.ready, true);
+  const [scene] = ctx.spies.scenes;
+  const origRender = scene.renderer.render.bind(scene.renderer);
+  scene.renderer.render = (...args) => {
+    seenBloomValues.push(ctx.dice3d.uniforms.globalBloom.value);
+    return origRender(...args);
+  };
+  ctx.runFrames(2);
+  assert.deepEqual(seenBloomValues, [0, 0]);
+  assert.equal(ctx.dice3d.uniforms.globalBloom.value, 1);
   preview.destroy();
 });
 
