@@ -7,7 +7,12 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e e
 ## [Unreleased]
 
 ### Added
-- Estrutura inicial do módulo Fatecast para Foundry VTT v14+ e Tormenta20 (`1.6.6+`).
-- Especificação técnica completa em `docs/BLUEPRINT.md`.
-- Motor de regras puras de Tormenta20 (`scripts/t20/rules.mjs`) com testes unitários (`tests/rules.test.mjs`).
-- Ferramentas de validação (`tools/check.mjs`), changelog (`tools/changelog.mjs`), empacotamento (`tools/package.sh`), CI/CD e skills de desenvolvimento agêntico.
+- Estrutura inicial do módulo Fatecast para Foundry VTT v14 e Tormenta20 (`1.6.6–1.6.7`).
+- Especificação técnica em `docs/BLUEPRINT.md` alinhada após review adversário multi-modelo.
+- Motor de regras puras de Tormenta20 (`scripts/t20/rules.mjs`) com extração de natural (`extractNatural`), avaliação de Grupo (`evaluateGroupCheck`), projeção segura de CD oculta (`projectSessionForAudience`) e testes unitários (`tests/rules.test.mjs`).
+- Ferramentas de validação (`tools/check.mjs`), changelog (`tools/changelog.mjs`), empacotamento (`tools/package.sh`), CI/CD e skills de desenvolvimento agêntico (`commit`, `release`, `t20-rules`).
+
+### Fixed
+- Chave de Reflexos corrigida de `ref` para `refl` (conforme `tormenta20` 1.6.6/1.6.7).
+- Regra padrão de 20/1 natural alinhada ao RAW de Tormenta20 JDA (p. 221) e tratamento seguro de testes sem CD (`dc == null`).
+- Progresso de Teste Estendido refatorado para log ordenado de eventos com congelamento no primeiro limiar terminal.

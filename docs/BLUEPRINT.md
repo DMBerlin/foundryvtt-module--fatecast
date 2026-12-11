@@ -1,189 +1,97 @@
 # Fatecast — Blueprint & Especificação Técnica
 
 > [!IMPORTANT]
-> **Alvo Técnico:** Módulo independente (standalone) com **lock-in deliberado** em **Foundry VTT v14** (`14.370+`) e **Tormenta20** (`1.6.6+` / `1.6.7`), estruturado nos moldes de `lorekeeper` e `proscenium` (incluindo `AGENTS.md` e skills para desenvolvimento agêntico).
+> **Alvo Técnico:** Módulo independente (standalone) com **lock-in deliberado** em **Foundry VTT v14** (`minimum: "14"`, verificado em `14.370`) e **Tormenta20** (`1.6.6–1.6.7`), estruturado nos moldes de `lorekeeper`, `proscenium` e `paragon` (Vanilla ES Modules, zero bundler, `node:test`, `Makefile`, `.github/skills/`).
 
 ---
 
 ## 1. Visão Geral & Identidade
 
-- **Nome:** **Fatecast**
-- **ID do módulo:** `fatecast`
-- **Propósito:** Dar ao Mestre de Tormenta20 uma ferramenta ágil e cinematográfica para solicitar testes de **Perícia**, **Atributo** e **Resistência** em modo **Chat** ou **Popup estilo Baldur's Gate 3**, respeitando integralmente as regras oficiais de **Tormenta20 — Jogo do Ano (JDA)**.
-- **Princípios de Design:**
-  1. **Zero atrito para o GM:** disparar um teste em menos de 5 segundos (ou 1 clique via Diário).
-  2. **Fidelidade mecânica ao T20:** atributos alternativos, *Somente Treinado*, regra real de *Ajuda (CD 10)*, *Escolher 10*, *Teste Estendido (3 falhas)*, *Teste Oposto* e gasto de PM.
-  3. **Espetáculo quando importa:** modo Popup sincronizado para toda a mesa, com animação em cadência BG3, áudio tátil e uso do dado 3D personalizado do jogador (*Dice So Nice!*) quando disponível.
+- **Nome:** **Fatecast** (`id: "fatecast"`)
+- **Propósito:** Ferramenta para o Mestre de Tormenta20 solicitar testes de **Perícia**, **Atributo** e **Resistência** em modo **Chat** ou **Popup cinematográfico estilo Baldur's Gate 3**, seguindo as regras oficiais de **Tormenta20 — Jogo do Ano (JDA)**.
+- **Princípios de Arquitetura (pós-review adversário):**
+  1. **GM como única autoridade:** clientes enviam apenas *intenção* via `CONFIG.queries` (`User#query`); o GM valida remetente, ownership (inclusive em `TokenDocument` sintético), fase e idempotência (`sessionId`, `phase`, `attemptId`), e avalia **um único `Roll`** por tentativa.
+  2. **Confidencialidade por projeção:** quando `hiddenDc` está ativo, `dc`, `margin`, `success`, `autoOutcome` e `groupSummary` **nunca** entram no payload enviado a jogadores (nem em `world` settings, nem em flags públicas de `ChatMessage`, nem em áudio condicional).
+  3. **Um único motor para duas vistas:** Chat e Popup BG3 são apresentações da **mesma sessão autoritativa**.
 
 ---
 
-## 2. Modos de Teste (Escopo v1)
+## 2. Modos de Teste (Regras Oficiais T20 JDA)
 
 | Modo | Regra T20 JDA | Comportamento no Fatecast |
 |---|---|---|
-| **Individual (1 PJ)** | `1d20 + Perícia/Atributo` vs CD | Foco centralizado estilo diálogo BG3. Suporta atributo alternativo (ex.: *Intimidação* com Força) e exibe aviso de *Somente Treinado*. |
-| **Resistência (Atalho)** | *Fortitude*, *Reflexos*, *Vontade* | Atalho de 1 clique no painel do GM (individual ou grupo). Em T20, **20 natural = sucesso automático** e **1 natural = falha automática** sempre ativos para resistências. |
-| **Grupo (Esforço Individual)** | N PJs rolam contra a mesma CD | Grid de retratos com rolagens simultâneas ao vivo. Critério configurável: *Individual* (cada um resolve o seu), *Maioria* ou *Todos devem passar*. |
-| **Teste com Ajuda (2 Fases)** | Ajudantes rolam contra **CD 10**: sucesso dá `+1`, e cada `+10` acima dá `+1` extra (`20=+2`, `30=+3`…) | **Fase 1:** Ajudantes rolam (mesma perícia ou perícia de apoio definida pelo GM). **Fase 2:** os bônus conquistados encaixam visualmente nos slots do Líder antes de ele rolar. |
-| **Teste Oposto** | Dois lados rolam (PJ vs NPC ou PJ vs PJ) | Dois d20 lado a lado no Popup. Desempate automático pela regra do T20: maior bônus total vence; persistindo o empate, solicita rerrolagem de desempate. |
-| **Teste Estendido (Complexo)** | Atingir **X sucessos** antes de **3 falhas** | **Tracker persistente/minimizável** na tela (barra de Sucessos vs 3 Falhas). O GM dispara cada etapa escolhendo o PJ e a perícia da vez (permitindo variar perícias por rodada). |
+| **Individual (1 PJ)** | `1d20 + Perícia/Atributo` vs CD (ou aberto `dc: null`) | Suporta atributo alternativo via `prepareSkill` (sem mutar ficha) e bloqueio/aviso de *Somente Treinado* (`skill.st && !skill.treinado`). |
+| **Resistência (Atalho)** | `fort`, `refl`, `vont` (chaves reais do `tormenta20` 1.6.7) | Atalho de 1 clique (individual ou grupo). 20/1 natural são sempre sucesso/falha automática. |
+| **Grupo (Esforço Individual)** | N PJs contra a mesma CD | Critérios: `individual`, `majority` (maioria estrita `> 50%`, excluindo pulados/AFK) ou `all` (todos elegíveis; conjunto vazio nunca retorna sucesso por vacuidade). |
+| **Teste com Ajuda (2 Fases)** | Ajudantes rolam contra **CD 10**: `+1` no sucesso e `+1` extra a cada `+10` (`10–19=+1`, `20–29=+2`…) | **Fase 1:** Ajudantes finalizam (ou são pulados pelo GM) e os bônus congelam. **Fase 2:** bônus encaixam nos slots do Líder antes da rolagem principal. |
+| **Teste Oposto** | Dois lados (PJ vs NPC ou PJ vs PJ) | Desempate T20: maior bônus estático vence; empate técnico invalida ambas as tentativas e abre rodada de desempate (com saída manual do GM). |
+| **Teste Estendido (Complexo)** | Atingir `targetSuccesses` antes de `maxFailures` (padrão **3**) | Tracker persistente/minimizável derivado de um **log ordenado de eventos** (congela no primeiro limiar atingido; permite variar PJ e perícia por etapa). |
 
 ---
 
-## 3. Modos de Entrega & Experiência Visual (BG3)
+## 3. Entrega, Popup BG3, Temas & Áudio
 
 ### 3.1. Modo Chat *(Ritmo Rápido)*
-- Envia um card compacto e estilizado no chat do Foundry com:
-  - Título/contexto, perícia/atributo, CD (ou `CD ??` se oculta).
-  - Lista de PJs alvo com botão **Rolar** clicável apenas pelo dono do ator (e pelo GM).
-  - Atualização ao vivo de quem já rolou e resumo de sucessos/falhas.
+- Card operacional no chat (`renderChatMessageHTML` — `HTMLElement`, zero jQuery) com botões de rolar para donos dos atores alvo. Como jogadores não editam mensagens do GM, toda atualização ao vivo passa por `CONFIG.queries` → GM atualiza o card.
 
 ### 3.2. Modo Popup BG3 *(Cinematográfico)*
-- Abre um overlay centralizado sincronizado via socket para **toda a mesa** (os alvos interagem; os demais assistem como espectadores em tempo real).
-- **Cadência em 4 tempos (o "juice"):**
-  1. **Abertura:** som suave de pergaminho/tensão; exibe título, perícia, atributo-base e **CD** (ou `CD ??`).
-  2. **Preparação (Slots inferiores):** o jogador vê o bônus base da ficha e pode ativar recursos antes de rolar (bônus da Ajuda já encaixados, modificador situacional, modo `2d20kh/kl`, poderes de PM ou *Escolher 10*).
-  3. **Rolagem & Empilhamento:** o resultado natural do d20 pousa no centro; em seguida, cada badge de bônus salta em sequência para o centro com *ticks* sonoros crescentes enquanto o total sobe (`14` → `+14 Diplomacia` → `28` → `+2 Ajuda` → `30`).
-  4. **Veredito:**
-     - **Sucesso:** brilho dourado + acorde triunfante.
-     - **Falha:** pulso carmesim + impacto grave (habilita botão de **Rerrolar** caso o PJ tenha *Sortudo* ou recurso compatível).
-     - **CD Oculta:** exibe o total em tom neutro (*"Resultado registrado"*) para jogadores; apenas o GM vê o selo de Sucesso/Falha.
-
-### 3.3. Temas Visuais
-- **Tema padrão:** *Dark Fantasy / Pergaminho & Ouro* (inspiração direta em BG3 + atmosfera de Tormenta20).
-- **Troca nas configurações:** suporte a CSS custom properties (`--fc-*`) com pelo menos um tema alternativo (*Foundry/T20 Nativo*, respeitando Light/Dark mode da v14).
-
-### 3.4. Áudio
-- Bundle leve de efeitos sonoros **CC0** (`.ogg` / `.webm`) embutidos no módulo:
-  - `open` (abertura), `dice_roll` (fallback sem DSN), `bonus_tick` (empilhamento), `success`, `failure`, `nat20`, `nat1`.
-- Configurações do módulo permitem substituir cada caminho de áudio por arquivos customizados da mesa.
-- Toggle de **mute individual** por jogador (client setting).
+- `HandlebarsApplicationMixin(ApplicationV2)` com **`PARTS`** e `render({ parts: [...] })` para atualizar subcomponentes sem reiniciar animações CSS ou inputs ativos.
+- Modo espectador minimizável/não-bloqueante para não travar a mesa.
+- **Cadência em 4 tempos:** Abertura → Preparação (slots) → Rolagem & Empilhamento animado de bônus → Veredito (ou *"Resultado Registrado"* em tom/áudio neutro quando `hiddenDc` estiver ativo).
+- **Temas (`--fc-*`):** *Dark Fantasy / Pergaminho & Ouro* (padrão) e *Nativo Foundry v14 / Tormenta20* (configurável por cliente).
+- **Áudio:** bundle leve CC0 (`.ogg`/`.webm`) em `assets/sfx/` com atribuição de licença, overrides nas settings e mute individual por cliente. Nenhuma transição de estado espera áudio terminar.
 
 ---
 
 ## 4. Integração Híbrida com *Dice So Nice!*
 
-Dependência **opcional** (`optional` em `module.json`):
-
-```mermaid
-flowchart LR
-    A["Jogador clica em Rolar"] --> B{"Dice So Nice! ativo<br/>e habilitado pelo cliente?"}
-    B -- Sim --> C["Esmaece d20 estático do Popup"]
-    C --> D["Dispara Roll vinculada ao userId<br/>(usa o tema de dado 3D do PJ)"]
-    D --> E["Aguarda término da animação 3D<br/>(game.dice3d.showForRoll)"]
-    E --> F["Mostra resultado natural no centro"]
-    B -- Não --> G["Anima d20 nativo (SVG/CSS)<br/>+ som de dados no Popup"]
-    G --> F
-    F --> H["Animação de empilhamento de bônus<br/>+ Veredito + Áudio"]
-```
-
-- Quando o DSN está ativo, o jogador sempre vê **o próprio dado 3D configurado** rolando na tela de todos.
-- Sem DSN (ou com 3D desligado por performance), o fallback SVG/CSS garante 100% de funcionalidade sem quebrar o ritmo.
+Declarado em `relationships.recommends` no `module.json` (dependência opcional):
+- **Um único `Roll` por tentativa** (proibido rolar duas vezes ou combinar `showForRoll` com `ChatMessage` contendo `rolls` sem suprimir um dos canais).
+- `game.dice3d.showForRoll(roll, user, ...)` recebe o objeto `User` (não apenas ID) e respeita privacidade/whisper para dados ocultos de NPCs.
+- **Sem bloqueio distribuído:** o commit no GM não espera a animação 3D dos clientes; cada cliente executa `Promise.race` com timeout (~6 s) e cai para o **d20 animado nativo (SVG/CSS)** se o DSN estiver inativo, desligado nas preferências do cliente ou em aba suspensa.
+- Em **Modo Grupo**, animações 3D rodam em lote/compactadas para não enfileirar minutos de espera.
 
 ---
 
-## 5. Integração Profunda com Tormenta20 (`1.6.6+`)
+## 5. Integração com Tormenta20 (`1.6.6–1.6.7`)
 
-### 5.1. Leitura da Ficha
-- Perícias completas do `actor.system.pericias` (incluindo perícias customizadas como *Ofício* específicos), atributos (`for`, `des`, `con`, `int`, `sab`, `car`), penalidade de armadura e flag de treinamento.
-- Troca de atributo-base pelo GM recalcula automaticamente o modificador exibido antes da rolagem.
-
-### 5.2. Recursos T20 no Popup (Pré e Pós-Rolagem)
-- **Modificador situacional livre:** aceita número fixo (`+2`, `-5`) ou fórmula de dado (`+1d4`, `+1d6`).
-- **Modo de rolagem:** Normal (`1d20`), Melhor de 2 (`2d20kh`), Pior de 2 (`2d20kl`) e **Escolher 10** (habilitável pelo GM ou disponível fora de pressão).
-- **Poderes clássicos detectados automaticamente na ficha + PM livre:**
-  - *Sortudo* (3 PM → rerrolar na mesma tela após ver o resultado, estilo *Inspiração* do BG3).
-  - *Engenhosidade* (2 PM → soma Inteligência no teste de perícia).
-  - *Orgulho* (1–5 PM → +2 por PM gasto).
-  - *Foco em Perícia* (1 PM → rola 2d20 e fica com o melhor).
-  - *Inspiração* / *Orientação* e **botão genérico "Gastar X PM"** (com campo de bônus/descrição livre para qualquer poder de classe, raça ou homebrew).
-  - Dedução de PM executada diretamente em `actor.system.attributes.pm.value` com verificação de saldo e registro transparente no card.
-
-### 5.3. Registro no Chat (Configurável)
-Setting do mundo com 3 modos:
-1. **`native_and_summary` (padrão):** gera a rolagem nativa do `tormenta20` (preservando histórico e hooks de outros módulos) + card resumo consolidado do Fatecast.
-2. **`summary_only`:** apenas o card consolidado do Fatecast (chat mais limpo).
-3. **`native_only`:** apenas as mensagens nativas do T20.
-
-### 5.4. Regra de 20 Natural / 1 Natural
-- **Resistências:** sempre sucesso/falha automática (regra oficial T20).
-- **Perícias e Atributos:** setting configurável entre *Apenas destaque visual/sonoro* (RAW T20) ou *Sucesso/Falha automática* (regra da casa comum).
+- **Chaves reais verificadas:** resistências `fort`, `refl`, `vont`; perícias lidas de `CONFIG.T20.pericias` e `actor.system.pericias`; Ofícios resolvidos por entrada efetiva de cada ator (`label`/chave, pois `ofic` é ignorado em `prepareSkill`).
+- **Somente Treinado:** `skill.st && !skill.treinado` (com override explícito do GM).
+- **Atributo alternativo & modificadores:** respeita `prepareSkill(..., { atributo })` sem mutar a ficha, preservando `modificadores.pericias.atr[atributo]` e penalidade de armadura sem contagem dupla.
+- **20 Natural / 1 Natural (RAW T20 JDA, p. 221):** padrão = sucesso/falha automáticos em testes em geral (setting do mundo permite alternar perícias para apenas destaque visual; resistências permanecem sempre automáticas). Em `2d20kh/kl`, `extractNatural` considera apenas o d20 **mantido**.
+- **Publicação no Chat:** configurável (`native_and_summary`, `summary_only`, `native_only`), sempre a partir do **mesmo `Roll` já avaliado** (sem chamar `actor.rollPericia` como logger secundário, pois pode abrir diálogo ou consumir PM).
+- **Poderes & PM (Fase 4/5):** débito atômico serializado no GM validando `pm.value + pm.temp >= cost` antes de acionar `spendMana()`, sem duplicar cobrança do sistema; mapeamento por `itemUuid` + heurística opcional (respeitando limite de Carisma em *Orgulho*, perícia escolhida em *Foco em Perícia* e exclusão de ataques em *Engenhosidade*).
 
 ---
 
 ## 6. Ferramentas do GM & Enricher de Diários
 
-### 6.1. Painel Solicitador (`ApplicationV2`)
-- Acessível por botão na barra lateral de controles (Token/Chat) e atalho de teclado configurável.
-- **Alvos rápidos:** *Todos os PJs conectados*, *Tokens selecionados*, *Seleção manual*, ou *Líder + Ajudantes* / *Lado A vs Lado B*.
-- **Prévia de modificadores:** mostra o bônus atual de cada PJ selecionado na perícia escolhida para o GM calibrar a CD na hora.
-- **Presets de CD T20:** `10` (Fácil), `15` (Média), `20` (Difícil), `25` (Muito Difícil), `30` (Quase Impossível) + input livre + **CD Oculta**.
-- **Controle de sessão ao vivo:** durante um Popup ativo, o GM tem controles para **Pular PJ ausente/AFK**, **Rolar pelo PJ**, **Cancelar** ou **Fechar para todos**.
-
-### 6.2. Enricher em Diários (`JournalEntryPage`)
-Permite embutir chamadas clicáveis diretamente nas cenas da campanha:
-```text
-@Fatecast[pericia=percepcao cd=25 modo=popup alvos=todos titulo="Sentir a emboscada"]
-@Fatecast[resistencia=ref cd=22 modo=chat alvos=selecionados]
-@Fatecast[pericia=diplomacia atributo=for cd=20 modo=popup ajuda=true titulo="Intimidar o capitão"]
-@Fatecast[estendido=true sucessos=4 cd=20 titulo="Atravessar a tempestade de areia"]
-```
-- Visível como botão estilizado apenas para o GM; 1 clique abre o Solicitador pré-preenchido (ou dispara direto com `Shift+Clique`).
+- **Painel Solicitador (`ApplicationV2`):** acionado via `getSceneControlButtons` (objeto de controles/tools na v14) e `game.keybindings.register` no `init`. Inclui seleção de `TokenDocument` UUID (suportando tokens não vinculados), prévia dos modificadores reais dos alvos, presets de CD (`10, 15, 20, 25, 30`), toggle `hiddenDc`, e controles ao vivo (*Pular AFK*, *Rolar pelo PJ*, *Cancelar*, *Fechar para todos*).
+- **Enricher em Diários (`CONFIG.TextEditor.enrichers`):**
+  ```text
+  @Fatecast[pericia=perc cd=25 modo=popup alvos=todos titulo="Sentir a emboscada"]
+  @Fatecast[resistencia=refl cd=22 modo=chat alvos=selecionados]
+  ```
+  - Enrichers com `cd` ou títulos sensíveis devem ser colocados apenas em páginas exclusivas do GM ou dentro de `<secret>` blocks do Foundry (pois texto bruto de páginas compartilhadas chega ao cliente).
+  - O clique sempre abre o Solicitador pré-preenchido para confirmação segura do GM (sem disparo cego por `Shift+Clique`).
 
 ---
 
-## 7. Arquitetura Técnica (Foundry v14)
+## 7. Protocolo de Rede & Estrutura de Arquivos
 
-### 7.1. Stack & Convenções
-- **UI:** `foundry.applications.api.HandlebarsApplicationMixin(foundry.applications.api.ApplicationV2)` (zero dependências legadas de `Application` v1 ou jQuery).
-- **Sincronização de Rede:**
-  - `CONFIG.queries` (Foundry v13/v14) para comandos cliente → GM (ex.: submeter rolagem, gastar PM, solicitar rerrolagem) com o **GM como fonte da verdade** do estado da sessão de teste.
-  - `game.socket.emit("module.fatecast", ...)` para broadcast de estado e eventos visuais (abrir popup, avançar fase de Ajuda, disparar animação de bônus, fechar popup).
-- **Persistência do Teste Estendido:** salvo em flag de mundo (`world` setting ou flag em `game.settings`) para sobreviver a F5/recarregamentos durante a sessão.
-
-### 7.2. Estrutura de Repositório Sugerida *(molde `lorekeeper` / `proscenium`)*
-```text
-fatecast/
-├── AGENTS.md
-├── .agents/
-│   └── skills/               # Skills de desenvolvimento agêntico (commit, foundry-v14, t20-rules, release)
-├── module.json
-├── package.json              # Scripts de lint, testes unitários (vitest) e empacotamento
-├── lang/
-│   ├── pt-BR.json
-│   └── en.json
-├── scripts/
-│   ├── fatecast.mjs          # Entrypoint, hooks (init, ready, renderSceneControls)
-│   ├── settings.mjs          # Configurações do mundo e do cliente
-│   ├── socket.mjs            # Queries + broadcast de estado
-│   ├── t20/
-│   │   ├── adapter.mjs       # Leitura de perícias, atributos, resistências e rolagens T20
-│   │   ├── powers.mjs        # Detecção de poderes clássicos + dedução de PM
-│   │   └── rules.mjs         # Cálculo de Ajuda (CD 10), Oposto, Estendido, Nat20/Nat1
-│   ├── apps/
-│   │   ├── requester.mjs     # Painel do GM (ApplicationV2)
-│   │   ├── roll-popup.mjs    # Overlay cinematográfico BG3 (ApplicationV2)
-│   │   └── extended-tracker.mjs # Tracker minimizável de Teste Estendido
-│   ├── dice/
-│   │   ├── dsn-bridge.mjs    # Integração opcional com Dice So Nice!
-│   │   └── native-d20.mjs    # Fallback animado SVG/CSS
-│   ├── audio.mjs             # Gerenciador de SFX + overrides + mute
-│   ├── chat.mjs              # Cards do modo Chat e resumo consolidado
-│   └── enricher.mjs          # Parser de @Fatecast[...] em Diários
-├── templates/                # Templates Handlebars (.hbs)
-├── styles/                   # CSS modular + temas (dark-fantasy.css, native.css)
-├── assets/
-│   └── sfx/                  # Efeitos sonoros CC0 (.ogg/.webm)
-└── tests/                    # Testes unitários das regras puras (rules.mjs, enricher.mjs, powers.mjs)
-```
+- **Autoridade:** `game.users.activeGM` gerencia uma fila serializada por `sessionId` (rejeitando comandos obsoletos ou duplicados). Clientes reidratam via `query("fatecast.getActiveSession")` no `ready` (sobrevivendo a F5).
+- **Socket (`module.fatecast`):** broadcast de projeções visuais (`applyLocal()` explícito para o remetente).
+- **Stack:** Vanilla `.mjs` + `.css` + `.hbs`, `Makefile`, `tools/check.mjs`, `tools/changelog.mjs`, `tools/package.sh`, `node --test tests/*.test.mjs`, `.github/skills/` (`commit`, `release`, `t20-rules`).
 
 ---
 
-## 8. Roadmap de Implementação
+## 8. Roadmap Incremental (Gates Multi-Cliente por Fase)
 
-- **Fase 0 — Scaffold & Harness Agêntico:** criar repo `fatecast` no molde de `lorekeeper` / `proscenium`, `AGENTS.md`, skills, `module.json` (v14 + T20 1.6.6+), setup de testes unitários e symlink local no Foundry.
-- **Fase 1 — Motor T20 + Modo Chat:** `adapter.mjs`, `rules.mjs`, Painel do GM (`requester.mjs`) e solicitações de Individual, Grupo e Resistência no Chat.
-- **Fase 2 — Popup BG3 + DSN + Áudio:** `roll-popup.mjs`, protocolo socket/queries, ponte híbrida do *Dice So Nice!* + fallback d20 nativo, cadência de empilhamento de bônus, temas e SFX CC0.
-- **Fase 3 — Ajuda (2 Fases) + Poderes/PM:** fluxo sequencial Ajudantes → Líder, detecção de poderes T20 + gasto de PM e rerrolagem (*Sortudo*) na mesma tela.
-- **Fase 4 — Teste Oposto + Teste Estendido + Enricher:** layout lado a lado de Oposto, `extended-tracker.mjs` persistente e `@Fatecast[...]` em Diários.
-- **Fase 5 — Polimento & Release:** testes em mesa real (GM + múltiplos clientes), documentação e workflow de release no GitHub.
+Cada fase só fecha após validação com **1 GM + 2 jogadores** (testando ownership, `hiddenDc`, cliques duplos e F5):
+
+- **Fase 0 — Scaffold, Regras Puras & Harness *(concluída)*:** bare+worktree, `module.json`, CI/CD, skills, `rules.mjs` endurecido e testes unitários (`node:test`).
+- **Fase 1 — Protocolo Autoritativo + Adapter T20 + Modo Chat:** `CONFIG.queries`, fila de sessão, projeções de `hiddenDc`, adapter real do `tormenta20` 1.6.7, Solicitador GM (`ApplicationV2`) e Modo Chat para **Individual, Resistência e Grupo** (modificador inteiro limitado + Escolher 10).
+- **Fase 2 — Popup BG3 + DSN Híbrido + Áudio & Temas:** `roll-popup.mjs` com `PARTS`, ponte DSN sem rolagem dupla (timeout + fallback d20 SVG/CSS), cadência de empilhamento de bônus, SFX CC0 e troca de tema.
+- **Fase 3 — Teste com Ajuda (2 Fases) + Bônus em Dado:** fluxo sequencial Ajudantes (CD 10) → congelamento → Líder, além de dados de bônus restritos (`+1d4/+1d6/+1d8`, sem `d20`) e rerrolagem (*Sortudo* com aviso de PM).
+- **Fase 4 — Teste Oposto + Teste Estendido + Enricher:** layout lado a lado com protocolo de desempate, `extended-tracker.mjs` baseado em log de eventos persistido e enricher `@Fatecast[...]` seguro.
+- **Fase 5 — Poderes T20 & Débito Atômico de PM + Release:** detecção configurável (`itemUuid`), validação `pm.value + pm.temp`, testes em mesa real e release `v0.1.0`.
