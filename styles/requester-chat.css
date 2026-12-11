@@ -201,6 +201,8 @@
   justify-content: center;
   text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   min-width: 0;
   min-height: 2rem;
   padding: 0.25rem 0.5rem;
@@ -242,20 +244,12 @@
 }
 
 .fatecast-requester-app .fc-roll-modes {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
 }
 
 @container (max-width: 520px) {
   .fatecast-requester-app .fc-roll-modes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .fatecast-requester-app .fc-target-quick {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .fatecast-requester-app .fc-target-quick > button:last-child {
-    grid-column: 1 / -1;
   }
 }
 
@@ -380,17 +374,21 @@
 }
 
 .fatecast-requester-app .fc-target-quick {
-  display: grid;
-  grid-template-columns: 1fr 1fr auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.35rem;
 }
 
 .fatecast-requester-app .fc-target-quick > button {
+  flex: 1 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fatecast-requester-app .fc-target-list {

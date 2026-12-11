@@ -159,7 +159,7 @@
 
 .fc-xt-track {
   display: grid;
-  grid-template-columns: 4.6rem 1fr auto;
+  grid-template-columns: 4.6rem minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.5rem;
   font-size: 0.78rem;
@@ -307,7 +307,7 @@
 
 .fc-xt-stage {
   display: grid;
-  grid-template-columns: 1.3rem 1fr auto 1.3rem;
+  grid-template-columns: 1.3rem minmax(0, 1fr) auto 1.3rem;
   align-items: center;
   gap: 0.4rem;
   padding: 0.2rem 0.35rem;

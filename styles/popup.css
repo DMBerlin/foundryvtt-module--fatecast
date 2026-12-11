@@ -849,7 +849,7 @@
 .fatecast-popup .fc-card {
   position: relative;
   display: grid;
-  grid-template-columns: 2.75rem 1fr auto;
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
   grid-template-areas:
     "portrait body dice"
     "result result result"
@@ -1126,9 +1126,9 @@
 
 .fatecast-popup .fc-gmbar {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 0.35rem;
   padding-top: 0.6rem;
   border-top: 1px solid transparent;
