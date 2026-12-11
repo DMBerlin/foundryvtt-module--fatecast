@@ -1,0 +1,784 @@
+/* Fatecast — GM Requester (ApplicationV2) & Chat Mode card */
+
+.fatecast-requester-app,
+.fatecast-chat-card {
+  --fcx-bg: var(--fc-bg, #161311);
+  --fcx-surface: var(--fc-surface, #211c18);
+  --fcx-border: var(--fc-border, #8c6d3f);
+  --fcx-accent: var(--fc-accent, #d4a656);
+  --fcx-text: var(--fc-text, #f0e6d2);
+  --fcx-muted: var(--fc-muted, #b5a68e);
+  --fcx-success: var(--fc-success, #5fb878);
+  --fcx-failure: var(--fc-failure, #c94a4a);
+  --fcx-crit: var(--fc-crit, #f2c94c);
+  --fcx-radius: var(--fc-radius, 10px);
+  --fcx-radius-sm: 6px;
+  --fcx-soft: color-mix(in srgb, var(--fcx-accent) 14%, transparent);
+  --fcx-line: color-mix(in srgb, var(--fcx-border) 55%, transparent);
+}
+
+.fatecast-requester-app [hidden],
+.fatecast-chat-card [hidden] {
+  display: none !important;
+}
+
+/* ------------------------------------------------------------------ */
+/* Requester window                                                    */
+/* ------------------------------------------------------------------ */
+
+.fatecast-requester-app {
+  min-width: 520px;
+  color: var(--fcx-text);
+}
+
+.fatecast-requester-app .window-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "check targets"
+    "rules targets"
+    "footer footer";
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: var(--fcx-bg);
+  color: var(--fcx-text);
+  overflow-y: auto;
+}
+
+.fatecast-requester-app .fc-req-check { grid-area: check; }
+.fatecast-requester-app .fc-req-rules { grid-area: rules; }
+.fatecast-requester-app .fc-req-targets { grid-area: targets; }
+.fatecast-requester-app .fc-req-footer { grid-area: footer; }
+
+@media (max-width: 720px) {
+  .fatecast-requester-app .window-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "check" "rules" "targets" "footer";
+  }
+}
+
+.fatecast-requester-app .fc-req-part {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  background: var(--fcx-surface);
+  border: 1px solid var(--fcx-line);
+  border-radius: var(--fcx-radius);
+}
+
+.fatecast-requester-app .fc-req-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.fatecast-requester-app .fc-req-heading {
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fcx-accent);
+}
+
+.fatecast-requester-app h4 {
+  margin: 0.25rem 0 0.2rem;
+  border: none;
+  font-size: 0.72rem;
+  color: var(--fcx-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.fatecast-requester-app button {
+  width: auto;
+  min-height: 28px;
+  margin: 0;
+  padding: 0.2rem 0.6rem;
+  line-height: 1.2;
+  color: var(--fcx-text);
+  background: color-mix(in srgb, var(--fcx-bg) 70%, transparent);
+  border: 1px solid var(--fcx-line);
+  border-radius: var(--fcx-radius-sm);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.fatecast-requester-app button:hover:not(:disabled),
+.fatecast-requester-app button:focus-visible {
+  border-color: var(--fcx-accent);
+  background: var(--fcx-soft);
+}
+
+.fatecast-requester-app button.is-active {
+  color: var(--fcx-bg);
+  background: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+  font-weight: 600;
+}
+
+.fatecast-requester-app input[type="text"],
+.fatecast-requester-app input[type="search"],
+.fatecast-requester-app input[type="number"],
+.fatecast-requester-app select {
+  width: 100%;
+  min-height: 28px;
+  color: var(--fcx-text);
+  background: var(--fcx-bg);
+  border: 1px solid var(--fcx-line);
+  border-radius: var(--fcx-radius-sm);
+}
+
+.fatecast-requester-app input:focus-visible,
+.fatecast-requester-app select:focus-visible {
+  outline: 1px solid var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+/* Resistance shortcut bar & chips */
+.fatecast-requester-app .fc-req-resistances {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.fatecast-requester-app .fc-chip {
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.fatecast-requester-app .fc-chip--ghost {
+  border-style: dashed;
+  color: var(--fcx-muted);
+}
+
+.fatecast-requester-app .fc-attribute-chips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+/* Segmented toggles */
+.fatecast-requester-app .fc-segmented {
+  display: flex;
+  overflow: hidden;
+  border: 1px solid var(--fcx-line);
+  border-radius: var(--fcx-radius-sm);
+}
+
+.fatecast-requester-app .fc-segmented > button {
+  flex: 1 1 0;
+  border: none;
+  border-radius: 0;
+  border-right: 1px solid var(--fcx-line);
+}
+
+.fatecast-requester-app .fc-segmented > button:last-child {
+  border-right: none;
+}
+
+.fatecast-requester-app .fc-segmented--wrap {
+  flex-wrap: wrap;
+}
+
+.fatecast-requester-app .fc-segmented--wrap > button {
+  flex: 1 1 auto;
+}
+
+/* Skill picker */
+.fatecast-requester-app .fc-skill-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.fatecast-requester-app .fc-skill-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 0.25rem;
+}
+
+.fatecast-requester-app .fc-skill {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fatecast-requester-app .fc-st-mark {
+  margin-left: 0.25rem;
+  padding: 0 0.25rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  border-radius: 3px;
+  color: var(--fcx-bg);
+  background: var(--fcx-muted);
+}
+
+/* Fields */
+.fatecast-requester-app .fc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+
+.fatecast-requester-app .fc-field > span {
+  color: var(--fcx-muted);
+}
+
+.fatecast-requester-app .fc-field--inline {
+  flex-direction: row;
+  align-items: center;
+}
+
+.fatecast-requester-app .fc-field--inline > span {
+  flex: 0 0 auto;
+}
+
+.fatecast-requester-app .fc-dc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.fatecast-requester-app .fc-dc-input {
+  width: 4.5rem !important;
+  text-align: center;
+  font-weight: 700;
+}
+
+.fatecast-requester-app .fc-dc-input.is-invalid {
+  border-color: var(--fcx-failure, #c0392b) !important;
+  box-shadow: 0 0 0 1px var(--fcx-failure, #c0392b);
+}
+
+.fatecast-requester-app .fc-open-check,
+.fatecast-requester-app .fc-hint,
+.fatecast-requester-app .fc-check small {
+  color: var(--fcx-muted);
+  font-size: 0.75rem;
+}
+
+.fatecast-requester-app .fc-check {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.fatecast-requester-app .fc-check small {
+  grid-column: 2;
+}
+
+/* Targets */
+.fatecast-requester-app .fc-target-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.fatecast-requester-app .fc-target-quick > button {
+  flex: 1 1 auto;
+}
+
+.fatecast-requester-app .fc-target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  max-height: 420px;
+  min-height: 120px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.fatecast-requester-app .fc-target {
+  display: grid;
+  grid-template-columns: auto 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid transparent;
+  border-radius: var(--fcx-radius-sm);
+  background: color-mix(in srgb, var(--fcx-bg) 55%, transparent);
+}
+
+.fatecast-requester-app .fc-target.is-included {
+  border-color: var(--fcx-accent);
+  background: var(--fcx-soft);
+}
+
+.fatecast-requester-app .fc-target-select {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.fatecast-requester-app .fc-role-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  color: var(--fcx-muted);
+}
+
+.fatecast-requester-app .fc-target-img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border: 1px solid var(--fcx-line);
+  border-radius: 50%;
+}
+
+.fatecast-requester-app .fc-target-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fatecast-requester-app .fc-target-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.fatecast-requester-app .fc-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.fatecast-requester-app .fc-online {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fcx-success);
+}
+
+.fatecast-requester-app .fc-target-preview {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 11rem;
+}
+
+.fatecast-requester-app .fc-mod {
+  min-width: 2.6rem;
+  padding: 0.1rem 0.4rem;
+  text-align: center;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--fcx-bg);
+  background: var(--fcx-accent);
+  border-radius: var(--fcx-radius-sm);
+}
+
+.fatecast-requester-app .fc-mod.is-negative {
+  background: var(--fcx-failure);
+  color: var(--fcx-text);
+}
+
+.fatecast-requester-app .fc-mod.is-unknown {
+  background: var(--fcx-muted);
+}
+
+.fatecast-requester-app .fc-mod-attr {
+  font-size: 0.7rem;
+  color: var(--fcx-muted);
+  text-transform: uppercase;
+}
+
+.fatecast-requester-app .fc-pill {
+  padding: 0.05rem 0.45rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.fatecast-requester-app .fc-pill--warn {
+  color: var(--fcx-bg);
+  background: var(--fcx-crit);
+}
+
+.fatecast-requester-app .fc-empty {
+  padding: 0.75rem;
+  text-align: center;
+  color: var(--fcx-muted);
+  font-style: italic;
+}
+
+/* Footer */
+.fatecast-requester-app .fc-req-footer {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.fatecast-requester-app .fc-req-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  font-size: 0.8rem;
+}
+
+.fatecast-requester-app .fc-count {
+  font-weight: 700;
+  color: var(--fcx-accent);
+}
+
+.fatecast-requester-app .fc-issue {
+  color: var(--fcx-muted);
+}
+
+.fatecast-requester-app .fc-issue + .fc-issue::before {
+  content: "· ";
+}
+
+.fatecast-requester-app .fc-submit {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0.35rem 1.1rem;
+  font-weight: 700;
+  color: var(--fcx-bg);
+  background: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-requester-app .fc-submit:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared badges                                                       */
+/* ------------------------------------------------------------------ */
+
+.fatecast-requester-app .fc-badge,
+.fatecast-chat-card .fc-badge {
+  display: inline-block;
+  padding: 0 0.35rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  border: 1px solid var(--fcx-line);
+  border-radius: 4px;
+  color: var(--fcx-muted);
+  white-space: nowrap;
+}
+
+.fatecast-requester-app .fc-badge--pc {
+  color: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-requester-app .fc-badge--role,
+.fatecast-chat-card .fc-badge--role {
+  color: var(--fcx-crit);
+  border-color: var(--fcx-crit);
+}
+
+/* ------------------------------------------------------------------ */
+/* Chat card (fits the ~300px sidebar)                                 */
+/* ------------------------------------------------------------------ */
+
+.fatecast-chat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.5rem;
+  overflow: hidden;
+  color: var(--fcx-text);
+  background: var(--fcx-surface);
+  border: 1px solid var(--fcx-border);
+  border-radius: var(--fcx-radius-sm);
+  font-size: 0.82rem;
+  box-sizing: border-box;
+}
+
+.fatecast-chat-card .fc-card-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--fcx-line);
+}
+
+.fatecast-chat-card .fc-card-title {
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--fcx-accent);
+  overflow-wrap: anywhere;
+}
+
+.fatecast-chat-card .fc-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.fatecast-chat-card .fc-card-check {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.fatecast-chat-card .fc-badge--dc {
+  color: var(--fcx-bg);
+  background: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-chat-card .fc-dc-open {
+  color: var(--fcx-text);
+  background: transparent;
+}
+
+.fatecast-chat-card .fc-dc-hidden {
+  color: var(--fcx-text);
+  background: var(--fcx-bg);
+  border-style: dashed;
+}
+
+.fatecast-chat-card .fc-gm-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  font-style: italic;
+  color: var(--fcx-muted);
+}
+
+.fatecast-chat-card .fc-card-participants {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fatecast-chat-card .fc-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.3rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--fcx-bg) 60%, transparent);
+  border-left: 3px solid var(--fcx-line);
+}
+
+.fatecast-chat-card .fc-row.is-actionable {
+  border-left-color: var(--fcx-accent);
+}
+
+.fatecast-chat-card .fc-row--skipped {
+  opacity: 0.6;
+}
+
+.fatecast-chat-card .fc-row-main {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.fatecast-chat-card .fc-row-img {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border: 1px solid var(--fcx-line);
+  border-radius: 50%;
+}
+
+.fatecast-chat-card .fc-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.fatecast-chat-card .fc-row-result {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.fatecast-chat-card .fc-total {
+  min-width: 1.8rem;
+  padding: 0 0.3rem;
+  text-align: center;
+  font-size: 0.95rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--fcx-line);
+  border-radius: 4px;
+}
+
+.fatecast-chat-card .fc-total.is-nat20 {
+  color: var(--fcx-crit);
+  border-color: var(--fcx-crit);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--fcx-crit) 60%, transparent);
+}
+
+.fatecast-chat-card .fc-total.is-nat1 {
+  color: var(--fcx-failure);
+  border-color: var(--fcx-failure);
+}
+
+.fatecast-chat-card .fc-verdict,
+.fatecast-chat-card .fc-status {
+  padding: 0 0.3rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.fatecast-chat-card .fc-verdict--success { color: var(--fcx-bg); background: var(--fcx-success); }
+.fatecast-chat-card .fc-verdict--failure { color: var(--fcx-text); background: var(--fcx-failure); }
+.fatecast-chat-card .fc-verdict--crit-success { color: var(--fcx-bg); background: var(--fcx-crit); }
+.fatecast-chat-card .fc-verdict--crit-failure { color: var(--fcx-text); background: color-mix(in srgb, var(--fcx-failure) 70%, #000); }
+.fatecast-chat-card .fc-verdict--recorded { color: var(--fcx-muted); border: 1px solid var(--fcx-line); }
+.fatecast-chat-card .fc-status--pending { color: var(--fcx-accent); }
+.fatecast-chat-card .fc-status--skipped { color: var(--fcx-muted); }
+
+.fatecast-chat-card .fc-roll-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.fatecast-chat-card .fc-bonus {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.7rem;
+  color: var(--fcx-muted);
+}
+
+.fatecast-chat-card .fc-roll-controls input[type="number"] {
+  width: 3rem;
+  height: 24px;
+  text-align: center;
+}
+
+.fatecast-chat-card .fc-roll-controls select {
+  min-width: 0;
+  height: 24px;
+  font-size: 0.75rem;
+}
+
+.fatecast-chat-card .fc-btn {
+  width: auto;
+  min-height: 24px;
+  margin: 0;
+  padding: 0 0.45rem;
+  font-size: 0.75rem;
+  line-height: 22px;
+  white-space: nowrap;
+  color: var(--fcx-text);
+  background: color-mix(in srgb, var(--fcx-bg) 70%, transparent);
+  border: 1px solid var(--fcx-line);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.fatecast-chat-card .fc-btn:hover:not(:disabled) {
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-chat-card .fc-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fatecast-chat-card .fc-btn--roll {
+  font-weight: 700;
+  color: var(--fcx-bg);
+  background: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-chat-card .fc-btn.is-busy {
+  cursor: progress;
+}
+
+.fatecast-chat-card .fc-btn--danger {
+  color: var(--fcx-failure);
+  border-color: var(--fcx-failure);
+}
+
+.fatecast-chat-card .fc-gm-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 0.25rem;
+}
+
+.fatecast-chat-card .fc-gm-actions > .fc-btn {
+  flex: 1 1 0;
+}
+
+.fatecast-chat-card .fc-card-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem;
+  font-size: 0.75rem;
+  border-top: 1px solid var(--fcx-line);
+}
+
+.fatecast-chat-card .fc-group-criterion {
+  font-weight: 700;
+  color: var(--fcx-accent);
+}
+
+.fatecast-chat-card .fc-group-count--passed { color: var(--fcx-success); }
+.fatecast-chat-card .fc-group-count--failed { color: var(--fcx-failure); }
+
+.fatecast-chat-card .fc-card-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.fatecast-chat-card .fc-card-footer:empty {
+  display: none;
+}
+
+.fatecast-chat-card .fc-banner {
+  width: 100%;
+  padding: 0.15rem;
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  border-radius: 4px;
+}
+
+.fatecast-chat-card .fc-banner--completed { color: var(--fcx-success); border: 1px solid var(--fcx-success); }
+.fatecast-chat-card .fc-banner--cancelled { color: var(--fcx-failure); border: 1px solid var(--fcx-failure); }

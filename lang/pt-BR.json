@@ -52,6 +52,136 @@
       "CriticalFailure": "Falha Crítica",
       "Recorded": "Resultado Registrado",
       "Tie": "Empate Técnico"
+    },
+    "Requester": {
+      "WindowTitle": "Fatecast — Solicitar Teste",
+      "Sections": {
+        "Resistances": "Resistências (1 clique)",
+        "Mode": "Modo",
+        "Check": "Teste",
+        "Rules": "Dificuldade & Regras",
+        "Targets": "Alvos"
+      },
+      "Check": {
+        "Skill": "Perícia",
+        "Attribute": "Atributo",
+        "SearchPlaceholder": "Buscar perícia…",
+        "NoSkills": "Nenhuma perícia disponível.",
+        "TrainedOnlyHint": "Somente Treinado",
+        "AltAttribute": "Atributo alternativo",
+        "DefaultAttribute": "Padrão da perícia"
+      },
+      "SkillGroups": {
+        "Resistances": "Resistências",
+        "General": "Perícias Gerais",
+        "Crafts": "Ofícios"
+      },
+      "Rules": {
+        "Title": "Título / Narração",
+        "TitlePlaceholder": "Ex.: Sentir a emboscada",
+        "DC": "CD",
+        "ClearDC": "Aberto",
+        "ClearDCHint": "Limpar a CD (teste aberto, sem veredito)",
+        "OpenCheck": "Teste aberto: sem CD e sem veredito.",
+        "HiddenDC": "Ocultar CD",
+        "HiddenDCHint": "Jogadores não veem a CD nem o veredito de sucesso/falha.",
+        "AllowTake10": "Permitir Escolher 10",
+        "GroupCriterion": "Critério do grupo",
+        "Delivery": "Entrega"
+      },
+      "Criteria": {
+        "Individual": "Individual (cada um por si)",
+        "Majority": "Maioria (mais da metade)",
+        "All": "Todos precisam passar"
+      },
+      "Targets": {
+        "AllPCs": "PJs conectados",
+        "Selected": "Tokens selecionados",
+        "Clear": "Limpar",
+        "Empty": "Nenhum alvo disponível na cena.",
+        "PC": "PJ",
+        "NPC": "PdM",
+        "Online": "Jogador conectado",
+        "Leader": "Líder",
+        "Helper": "Ajudante",
+        "HelpHint": "Escolha 1 Líder (coroa) e ao menos 1 Ajudante (mãos).",
+        "NoCanvasSelection": "Nenhum token selecionado no canvas.",
+        "NoConnectedPCs": "Nenhum PJ de jogador conectado.",
+        "Vanished": "Alguns alvos selecionados não estão mais na cena: {names}. Revise a seleção e envie novamente."
+      },
+      "Preview": {
+        "Untrained": "Somente Treinado",
+        "UntrainedHint": "Este personagem não é treinado nesta perícia, que exige treinamento."
+      },
+      "Validation": {
+        "NoSkill": "Escolha uma perícia.",
+        "NoAttribute": "Escolha um atributo.",
+        "NoTargets": "Selecione ao menos um alvo.",
+        "NoLeader": "Escolha o Líder.",
+        "NoHelpers": "Escolha ao menos 1 Ajudante.",
+        "InvalidSkill": "A perícia escolhida não está disponível.",
+        "InvalidAttribute": "O atributo escolhido não está disponível.",
+        "InvalidDC": "A CD deve ser um número inteiro (ou vazia para teste aberto)."
+      },
+      "Submit": {
+        "Popup": "Solicitar (Popup)",
+        "Chat": "Solicitar no Chat",
+        "Sending": "Enviando…"
+      },
+      "Errors": {
+        "GMOnly": "Apenas o Mestre pode abrir o Solicitador do Fatecast.",
+        "StartFailed": "Falha ao iniciar o teste: {error}"
+      }
+    },
+    "Chat": {
+      "DefaultTitle": "Teste Solicitado",
+      "DC": {
+        "Value": "CD {dc}",
+        "Open": "Teste Aberto",
+        "Hidden": "CD ??",
+        "HiddenGMHint": "CD e veredito ocultos dos jogadores."
+      },
+      "Status": {
+        "Pending": "Aguardando",
+        "Skipped": "Pulado",
+        "Cancelled": "Teste cancelado",
+        "Completed": "Teste concluído"
+      },
+      "Role": {
+        "Leader": "Líder",
+        "Helper": "Ajudante"
+      },
+      "Natural": "Natural",
+      "Controls": {
+        "Bonus": "Bônus",
+        "BonusHint": "Bônus situacional (-30 a +30)",
+        "RollMode": "Modo de rolagem",
+        "Roll": "Rolar",
+        "RollFor": "Rolar pelo PJ",
+        "Skip": "Pular",
+        "Cancel": "Cancelar teste"
+      },
+      "RollMode": {
+        "Normal": "Normal",
+        "Advantage": "Vantagem (2d20 maior)",
+        "Disadvantage": "Desvantagem (2d20 menor)",
+        "Take10": "Escolher 10"
+      },
+      "Group": {
+        "Individual": "Individual",
+        "Majority": "Maioria",
+        "All": "Todos",
+        "Passed": "Sucessos",
+        "Failed": "Falhas",
+        "Pending": "Pendentes"
+      },
+      "Cancel": {
+        "Title": "Cancelar teste",
+        "Confirm": "Cancelar este teste para todos os jogadores?"
+      },
+      "Errors": {
+        "ActionFailed": "Ação do Fatecast falhou: {error}"
+      }
     }
   }
 }
