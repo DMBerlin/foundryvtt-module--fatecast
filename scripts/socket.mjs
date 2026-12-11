@@ -10,6 +10,9 @@ export const QUERIES = Object.freeze({
   GM_ACTION: `${MODULE_ID}.gmAction`,
 });
 
+/** A dropped active GM must never hang a client submit or chat lock. */
+export const QUERY_TIMEOUT_MS = 10000;
+
 export const SOCKET_EVENTS = Object.freeze({
   SESSION_UPDATE: "session_update",
   SYNC: "sync",
@@ -141,23 +144,32 @@ async function query(queryName, payload) {
   // The active GM handles its own intents directly with its real identity.
   if (isActiveGM()) return HANDLERS[queryName](payload, { user: globalThis.game.user });
   const activeGM = globalThis.game?.users?.activeGM;
-  if (!activeGM) throw new Error("Fatecast: no active GM is connected");
-  return activeGM.query(queryName, payload);
+  if (!activeGM) return errorResponse(codedError("NO_ACTIVE_GM", "Fatecast: no active GM is connected"));
+  try {
+    return await activeGM.query(queryName, payload, { timeout: QUERY_TIMEOUT_MS });
+  } catch (err) {
+    return errorResponse(codedError("GM_UNREACHABLE", err?.message ?? String(err)));
+  }
 }
 
-export function applyLocal(eventType, projectedSession) {
+/**
+ * `meta.hydrate` marks snapshots fetched to (re)hydrate this client (initial load, F5, reconnect)
+ * as opposed to live updates, so listeners never replay rolls that happened before.
+ */
+export function applyLocal(eventType, projectedSession, meta = {}) {
   if (!freshness.accepts(projectedSession)) return;
+  const info = { hydrate: Boolean(meta?.hydrate) };
   freshness.record(projectedSession ?? null);
   localUpdateCounter += 1;
   latestSession = projectedSession ?? null;
   for (const listener of listeners) {
     try {
-      listener(projectedSession, eventType);
+      listener(projectedSession, eventType, info);
     } catch (err) {
       console.error("Fatecast | session listener failed", err);
     }
   }
-  globalThis.Hooks?.callAll?.(`${MODULE_ID}.sessionUpdate`, projectedSession, eventType);
+  globalThis.Hooks?.callAll?.(`${MODULE_ID}.sessionUpdate`, projectedSession, eventType, info);
 }
 
 // game.socket is unauthenticated, so it only carries a version notification: no session body.
@@ -179,6 +191,8 @@ export function broadcastSession(session, eventType = SOCKET_EVENTS.SESSION_UPDA
 
 let syncInFlight = null;
 let syncRequested = false;
+// A live refetch waits for an in-flight hydration, so hydration always seeds earlier rolls first.
+let hydrationInFlight = null;
 
 // Coalesces bursts of notifications into at most one in-flight refetch plus one follow-up.
 function scheduleSync() {
@@ -189,6 +203,7 @@ function scheduleSync() {
       while (syncRequested) {
         syncRequested = false;
         try {
+          if (hydrationInFlight) await hydrationInFlight.catch(() => {});
           await getActiveSession();
         } catch (err) {
           console.warn("Fatecast | session sync failed", err);
@@ -235,39 +250,50 @@ function normalizeActionOptions(args = {}) {
   return out;
 }
 
+/**
+ * Prepares every participant's sheet modifier on the GM. A participant whose check cannot be
+ * prepared (missing actor/skill, unresolved Oficio...) is flagged with `checkError` instead of
+ * silently rolling `+0`, so the GM is warned on launch.
+ */
+async function prepareParticipants(config) {
+  const checkType = config.checkType ?? (config.skillKey ? "skill" : "attribute");
+  const prepared = [];
+  let label = config.label ?? null;
+  for (const p of config.participants) {
+    let baseModifier = typeof p.baseModifier === "number" && Number.isFinite(p.baseModifier) ? p.baseModifier : null;
+    let trainedOnlyBlocked = Boolean(p.trainedOnlyBlocked);
+    let checkError = null;
+    // Resolved once so the roll later uses exactly the check this preview was computed for.
+    const skillKey = checkType === "attribute" ? null : (p.skillKey ?? config.skillKey ?? null);
+    const keys = {
+      skillKey,
+      attributeKey: p.attributeKey ?? config.attributeKey ?? null,
+      oficioKey: skillKey ? (p.oficioKey ?? config.oficioKey ?? null) : null,
+    };
+    try {
+      const actor = await resolveActor(p.tokenUuid || p.actorUuid || p.id);
+      if (!actor) throw codedError("ACTOR_NOT_FOUND", `Fatecast transport: actor not found for "${p.name ?? p.id}"`);
+      const check = prepareActorCheck(actor, keys);
+      baseModifier ??= check.baseModifier;
+      trainedOnlyBlocked = check.trainedOnlyBlocked;
+      label ??= check.label;
+    } catch (err) {
+      checkError = err?.code ?? "UNKNOWN_ERROR";
+      console.warn(`Fatecast | check unavailable for participant "${p.name ?? p.id}" (${checkError}): ${err?.message ?? err}`);
+    }
+    prepared.push({ ...p, ...keys, baseModifier, trainedOnlyBlocked, checkError });
+  }
+  return { participants: prepared, label };
+}
+
 export async function startSession(config) {
-  if (!isActiveGM()) throw new Error("Fatecast: only the active GM can start a session");
+  if (!isActiveGM()) throw codedError("NOT_ACTIVE_GM", "Fatecast: only the active GM can start a session");
   const mgr = ensureManager();
   const enriched = { ...config };
   if (Array.isArray(config?.participants)) {
-    const checkType = config.checkType ?? (config.skillKey ? "skill" : "attribute");
-    const preparedParticipants = [];
-    for (const p of config.participants) {
-      let baseModifier = p.baseModifier ?? null;
-      let untrainedBlocked = Boolean(p.untrainedBlocked);
-      let label = enriched.label ?? null;
-      try {
-        const actor = await resolveActor(p.tokenUuid || p.actorUuid || p.id);
-        if (actor) {
-          const check = prepareActorCheck(actor, {
-            skillKey: checkType === "attribute" ? null : (p.skillKey ?? config.skillKey ?? null),
-            attributeKey: p.attributeKey ?? config.attributeKey ?? null,
-          });
-          if (baseModifier === null) baseModifier = check.baseModifier;
-          untrainedBlocked = check.untrainedBlocked;
-          if (!label) label = check.label;
-        }
-      } catch {
-        // Keep participant defaults if preview fails for an actor.
-      }
-      if (label && !enriched.label) enriched.label = label;
-      preparedParticipants.push({
-        ...p,
-        baseModifier: baseModifier ?? 0,
-        untrainedBlocked,
-      });
-    }
-    enriched.participants = preparedParticipants;
+    const { participants, label } = await prepareParticipants(config);
+    enriched.participants = participants;
+    if (label && !enriched.label) enriched.label = label;
   }
   const previous = mgr.getActiveSession();
   const session = mgr.createSession(enriched);
@@ -298,14 +324,41 @@ export async function gmAction(args = {}) {
   return response;
 }
 
-export async function getActiveSession() {
+/** `hydrate: true` for initial load / reconnect refetches, whose existing rolls must not replay. */
+export function getActiveSession(options = {}) {
+  const hydrate = Boolean(options?.hydrate);
+  const pending = fetchActiveSession(hydrate);
+  if (hydrate) {
+    const tracked = pending.finally(() => {
+      if (hydrationInFlight === tracked) hydrationInFlight = null;
+    });
+    hydrationInFlight = tracked;
+    tracked.catch(() => {});
+  }
+  return pending;
+}
+
+async function fetchActiveSession(hydrate) {
   const counterAtRequest = localUpdateCounter;
   const response = await query(QUERIES.GET_ACTIVE_SESSION, {});
   if (response?.ok) {
-    if (response.session) applyLocal(SOCKET_EVENTS.SYNC, response.session);
-    else if (counterAtRequest === localUpdateCounter) applyLocal(SOCKET_EVENTS.SYNC, null);
+    if (response.session) applyLocal(SOCKET_EVENTS.SYNC, response.session, { hydrate });
+    else if (counterAtRequest === localUpdateCounter) applyLocal(SOCKET_EVENTS.SYNC, null, { hydrate });
   }
   return response;
+}
+
+/**
+ * Sent by the active GM once it is ready: clients that connected before it (whose refetch found
+ * no authority yet) resync instead of staying stale. Carries no session body, like every notification.
+ */
+export function broadcastResync() {
+  if (!isActiveGM()) return;
+  try {
+    globalThis.game?.socket?.emit(SOCKET_NAME, { type: SOCKET_EVENTS.SYNC });
+  } catch (err) {
+    console.error("Fatecast | socket emit failed", err);
+  }
 }
 
 export function getLatestSession() {

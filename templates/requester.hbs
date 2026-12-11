@@ -82,6 +82,12 @@
     <small>{{localize "FATECAST.Requester.Rules.HiddenDCHint"}}</small>
   </label>
 
+  <label class="fc-check">
+    <input type="checkbox" data-field="allowUntrainedOverride" {{#if allowUntrainedOverride}}checked{{/if}}>
+    <span>{{localize "FATECAST.Requester.Rules.AllowUntrained"}}</span>
+    <small>{{localize "FATECAST.Requester.Rules.AllowUntrainedHint"}}</small>
+  </label>
+
   <div class="fc-field">
     <span>{{localize "FATECAST.Requester.Rules.SituationalBonus"}}</span>
     <div class="fc-bonus-row">
@@ -170,9 +176,9 @@
         {{#if preview}}
         <span class="fc-mod {{#if preview.negative}}is-negative{{/if}}" data-tooltip="{{preview.tooltip}}">{{preview.modifier}}</span>
         {{#if preview.attribute}}<span class="fc-mod-attr">{{preview.attribute}}</span>{{/if}}
-        {{#if preview.untrainedBlocked}}<span class="fc-pill fc-pill--warn" data-tooltip="{{localize "FATECAST.Requester.Preview.UntrainedHint"}}"><i class="fa-solid fa-triangle-exclamation" inert></i> {{localize "FATECAST.Requester.Preview.Untrained"}}</span>{{/if}}
+        {{#if preview.trainedOnlyBlocked}}<span class="fc-pill fc-pill--warn" data-tooltip="{{localize "FATECAST.Requester.Preview.UntrainedHint"}}"><i class="fa-solid fa-triangle-exclamation" inert></i> {{localize "FATECAST.Requester.Preview.Untrained"}}</span>{{/if}}
         {{else if previewError}}
-        <span class="fc-mod is-unknown">?</span>
+        <span class="fc-mod is-unknown" data-tooltip="{{previewErrorText}}">?</span>
         {{/if}}
       </div>
     </li>

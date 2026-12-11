@@ -162,7 +162,11 @@ export function normalizeSessionRollMode(value) {
   return key && VALID_ROLL_MODES.has(key) ? key : SESSION_ROLL_MODES.NORMAL;
 }
 
-const SUPPORTED_MODES = new Set([CHECK_MODES.INDIVIDUAL, CHECK_MODES.GROUP, CHECK_MODES.HELP]);
+/** Modes implemented end to end; Opposed and Extended stay hidden until they ship. */
+export const SUPPORTED_MODES = Object.freeze([CHECK_MODES.INDIVIDUAL, CHECK_MODES.GROUP, CHECK_MODES.HELP]);
+
+/** Terminal sessions kept in memory; active sessions are never pruned. */
+export const TERMINAL_SESSION_LIMIT = 25;
 const VALID_ROLES = new Set(Object.values(PARTICIPANT_ROLES));
 const VALID_CRITERIA = new Set(Object.values(GROUP_CRITERIA));
 
@@ -188,6 +192,10 @@ function isPending(p) {
 
 function finiteOr(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function nonEmptyStringOr(value, fallback = null) {
+  return typeof value === "string" && value ? value : fallback;
 }
 
 function normalizeParticipant(raw, mode, index) {
@@ -226,6 +234,13 @@ function normalizeParticipant(raw, mode, index) {
     helpBonus: null,
     // Sheet-modifier preview computed by the GM at session start; replaced by the rolled value.
     baseModifier: finiteOr(raw.baseModifier, null),
+    trainedOnlyBlocked: Boolean(raw.trainedOnlyBlocked),
+    // Error code when the GM could not prepare this participant's check (e.g. SKILL_NOT_FOUND).
+    checkError: typeof raw.checkError === "string" && raw.checkError ? raw.checkError : null,
+    // Per-participant check keys (as prepared by the GM); the session-level keys are the fallback.
+    skillKey: nonEmptyStringOr(raw.skillKey),
+    attributeKey: nonEmptyStringOr(raw.attributeKey),
+    oficioKey: nonEmptyStringOr(raw.oficioKey),
     situationalBonus: null,
     helpBonusApplied: null,
     take10: false,
@@ -252,8 +267,17 @@ export class SessionManager {
   #now;
   #getNat20Rule;
   #onUpdate;
+  #terminalLimit;
 
-  constructor({ rollEvaluator, idGenerator, now, getNat20Rule, onUpdate, generationSeed = 0 } = {}) {
+  constructor({
+    rollEvaluator,
+    idGenerator,
+    now,
+    getNat20Rule,
+    onUpdate,
+    generationSeed = 0,
+    terminalSessionLimit = TERMINAL_SESSION_LIMIT,
+  } = {}) {
     // A time-based seed keeps generations increasing across GM reloads.
     this.#generation = Number.isSafeInteger(generationSeed) && generationSeed > 0 ? generationSeed : 0;
     this.#rollEvaluator = rollEvaluator ?? null;
@@ -261,11 +285,13 @@ export class SessionManager {
     this.#now = now ?? Date.now;
     this.#getNat20Rule = getNat20Rule ?? (() => NAT20_RULES.AUTO_SUCCESS_FAILURE);
     this.#onUpdate = typeof onUpdate === "function" ? onUpdate : null;
+    this.#terminalLimit =
+      Number.isSafeInteger(terminalSessionLimit) && terminalSessionLimit >= 0 ? terminalSessionLimit : TERMINAL_SESSION_LIMIT;
   }
 
   createSession(config = {}) {
     const mode = config.mode;
-    if (!SUPPORTED_MODES.has(mode)) {
+    if (!SUPPORTED_MODES.includes(mode)) {
       throw new SessionError("INVALID_MODE", `Fatecast session: unsupported mode "${mode}"`);
     }
     if (!Array.isArray(config.participants) || config.participants.length === 0) {
@@ -336,6 +362,7 @@ export class SessionManager {
     this.#sessions.set(session.sessionId, session);
     this.#attempts.set(session.sessionId, new Map());
     this.#activeSessionId = session.sessionId;
+    this.#pruneTerminalSessions();
     this.#emit(session, SESSION_EVENTS.CREATED);
     return session;
   }
@@ -400,6 +427,8 @@ export class SessionManager {
         rolledByGM: Boolean(p.rolledByGM),
         rolledAtSeq: p.rolledAtSeq ?? null,
         helpBonus: p.helpBonus ?? null,
+        trainedOnlyBlocked: Boolean(p.trainedOnlyBlocked),
+        checkError: p.checkError ?? null,
       };
     });
 
@@ -434,6 +463,20 @@ export class SessionManager {
 
   listSessions() {
     return [...this.#sessions.values()];
+  }
+
+  // Keeps only the newest terminal sessions; the active session and live ones are never dropped.
+  #pruneTerminalSessions() {
+    let excess = [...this.#sessions.values()].filter(
+      (s) => s.sessionId !== this.#activeSessionId && isSessionTerminal(s),
+    ).length - this.#terminalLimit;
+    for (const [id, s] of this.#sessions) {
+      if (excess <= 0) break;
+      if (id === this.#activeSessionId || !isSessionTerminal(s)) continue;
+      this.#sessions.delete(id);
+      this.#attempts.delete(id);
+      excess -= 1;
+    }
   }
 
   // Chains tasks per sessionId; a rejected task never poisons the ones queued after it.
@@ -529,9 +572,9 @@ export class SessionManager {
     // Every roll parameter is defined by the GM on the session; caller-supplied
     // situationalBonus / rollMode / take10 are ignored on purpose.
     const evalOptions = {
-      skillKey: session.skillKey,
-      attributeKey: session.attributeKey,
-      oficioKey: session.oficioKey,
+      skillKey: participant.skillKey ?? session.skillKey,
+      attributeKey: participant.attributeKey ?? session.attributeKey,
+      oficioKey: participant.oficioKey ?? session.oficioKey,
       situationalBonus: session.situationalBonus,
       rollMode: EVALUATOR_ROLL_MODES[session.rollMode],
       take10: session.rollMode === SESSION_ROLL_MODES.TAKE10,
@@ -560,8 +603,11 @@ export class SessionManager {
 
     let outcome;
     if (isHelp && isHelper) {
-      outcome = evaluateCheckResult({ total, dc: HELP_BASE_DC, natural, isResistance: false, nat20Rule, take10 });
-      participant.helpBonus = calculateHelpBonus(total, { natural, nat20Rule, take10 });
+      // Resistances always auto-crit on 20/1, for helpers exactly as for the leader.
+      const isResistance = Boolean(result.isResistance);
+      const helperRule = isResistance ? NAT20_RULES.AUTO_SUCCESS_FAILURE : nat20Rule;
+      outcome = evaluateCheckResult({ total, dc: HELP_BASE_DC, natural, isResistance, nat20Rule, take10 });
+      participant.helpBonus = calculateHelpBonus(total, { natural, nat20Rule: helperRule, take10 });
     } else {
       outcome = evaluateCheckResult({
         total,
@@ -641,12 +687,14 @@ export class SessionManager {
     session.closed = true;
     if (this.#activeSessionId === sessionId) this.#activeSessionId = null;
     this.#commit(session, SESSION_EVENTS.CLOSE);
+    this.#pruneTerminalSessions();
     return { ok: true, session };
   }
 
   #computeGroupSummary(session) {
     const entries = session.participants.map((p) => ({
       skipped: p.status === PARTICIPANT_STATUS.SKIPPED,
+      status: p.status,
       success: p.status === PARTICIPANT_STATUS.ROLLED ? p.success : undefined,
     }));
     return evaluateGroupCheck(entries, session.groupCriterion);

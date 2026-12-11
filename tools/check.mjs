@@ -3,8 +3,10 @@
 // i18n keys referenced from code/templates, and module template paths.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+// fileURLToPath decodes the URL, so checkouts under paths with spaces (%20) still resolve.
+const root = fileURLToPath(new URL("..", import.meta.url));
 const errors = [];
 const read = (path) => readFileSync(join(root, path), "utf8");
 
@@ -44,17 +46,38 @@ for (const path of declared) {
   if (!existsSync(join(root, path))) errors.push(`module.json: declared file not found: ${path}`);
 }
 
+function parseLanguage(path) {
+  try {
+    return flatten(JSON.parse(read(path)));
+  } catch (err) {
+    errors.push(`i18n ${path}: invalid JSON (${err.message})`);
+    return null;
+  }
+}
+
+function checkParity(label, reference, keys) {
+  const missing = [...reference].filter((k) => !keys.has(k));
+  const extra = [...keys].filter((k) => !reference.has(k));
+  if (missing.length) errors.push(`i18n ${label}: missing ${missing.join(", ")}`);
+  if (extra.length) errors.push(`i18n ${label}: extra ${extra.join(", ")}`);
+}
+
 // i18n parity across every declared language.
-const languages = (manifest.languages ?? []).map((l) => ({
-  lang: l.lang,
-  keys: flatten(JSON.parse(read(l.path))),
-}));
+const languages = (manifest.languages ?? []).map((l) => ({ lang: l.lang, path: l.path, keys: parseLanguage(l.path) }));
 const [reference] = languages;
-for (const { lang, keys } of languages.slice(1)) {
-  const missing = [...reference.keys].filter((k) => !keys.has(k));
-  const extra = [...keys].filter((k) => !reference.keys.has(k));
-  if (missing.length) errors.push(`i18n ${lang}: missing ${missing.join(", ")}`);
-  if (extra.length) errors.push(`i18n ${lang}: extra ${extra.join(", ")}`);
+if (!reference?.keys) {
+  for (const err of [...errors, "i18n: no valid reference language"]) console.error(`✖ ${err}`);
+  process.exit(1);
+}
+for (const { lang, keys } of languages.slice(1)) if (keys) checkParity(lang, reference.keys, keys);
+
+// module.json intentionally maps "en" to the reference file, so every translation on disk
+// (e.g. lang/en.json) is validated too: valid JSON and full key parity with the reference.
+const declaredLangPaths = new Set(languages.map((l) => l.path));
+for (const file of walk("lang", [".json"])) {
+  if (declaredLangPaths.has(file)) continue;
+  const keys = parseLanguage(file);
+  if (keys) checkParity(file, reference.keys, keys);
 }
 
 // Static keys referenced by scripts and templates must exist.

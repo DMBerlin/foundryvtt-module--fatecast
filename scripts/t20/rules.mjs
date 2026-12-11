@@ -166,28 +166,49 @@ export function evaluateExtendedProgress(
   return { successes, failures, targetSuccesses, maxFailures, status };
 }
 
+function hasStatus(e) {
+  return typeof e.status === "string" && e.status !== "";
+}
+
+/** `status` is authoritative; the legacy `skipped` flag only applies to entries without one. */
+function isSkippedEntry(e) {
+  return hasStatus(e) ? e.status === "skipped" : e.skipped === true;
+}
+
+/**
+ * Whether a group entry already rolled. `status` is authoritative: only `"rolled"` is completed
+ * (an open check with no DC and `success: null` included), even if stale `rolled`/`success`
+ * fields disagree. Entries without a status fall back to `rolled === true` or a boolean `success`.
+ */
+function isCompletedEntry(e) {
+  if (hasStatus(e)) return e.status === "rolled";
+  return e.rolled === true || typeof e.success === "boolean";
+}
+
 /**
  * Evaluates a Group Effort check with explicit denominator rules:
  * - Skipped/ineligible entries are excluded from the denominator.
  * - Zero eligible entries never return success by vacuity.
  * - Majority is strict (> 50%).
+ * - Open checks (completed entries without a boolean verdict) never produce a group verdict.
  */
 export function evaluateGroupCheck(entries, criterion = GROUP_CRITERIA.INDIVIDUAL) {
   if (!Array.isArray(entries)) throw new TypeError('Fatecast rules: "entries" must be an array');
-  const active = entries.filter((e) => e && !e.skipped);
-  const completed = active.filter((e) => typeof e.success === "boolean");
-  const passed = completed.filter((e) => e.success).length;
-  const failed = completed.length - passed;
+  const active = entries.filter((e) => e && !isSkippedEntry(e));
+  const completed = active.filter(isCompletedEntry);
+  const passed = completed.filter((e) => e.success === true).length;
+  const failed = completed.filter((e) => e.success === false).length;
   const pending = active.length - completed.length;
+  const decided = pending === 0 && passed + failed === completed.length;
 
   let groupSuccess = null;
   if (criterion === GROUP_CRITERIA.ALL) {
     if (active.length === 0) groupSuccess = false;
     else if (failed > 0) groupSuccess = false;
-    else if (pending === 0) groupSuccess = passed === active.length;
+    else if (decided) groupSuccess = passed === active.length;
   } else if (criterion === GROUP_CRITERIA.MAJORITY) {
     if (active.length === 0) groupSuccess = false;
-    else if (pending === 0) groupSuccess = passed > active.length / 2;
+    else if (decided) groupSuccess = passed > active.length / 2;
   }
 
   return {

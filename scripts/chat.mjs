@@ -1,5 +1,7 @@
 import { getLatestSession, getSessionManager, gmAction, requestRoll } from "./socket.mjs";
-import { gmHiddenDcOverlay, verdictFor } from "./chat-verdicts.mjs";
+import { gmHiddenDcOverlay, groupSummaryView, verdictFor } from "./chat-verdicts.mjs";
+import { localizeError } from "./errors.mjs";
+import { userOwnsParticipant } from "./ownership.mjs";
 import {
   CHECK_MODES,
   DELIVERY_MODES,
@@ -31,12 +33,6 @@ const MODE_LABELS = Object.freeze({
   [CHECK_MODES.EXTENDED]: "FATECAST.Modes.Extended",
 });
 
-const CRITERION_LABELS = Object.freeze({
-  [GROUP_CRITERIA.INDIVIDUAL]: "FATECAST.Chat.Group.Individual",
-  [GROUP_CRITERIA.MAJORITY]: "FATECAST.Chat.Group.Majority",
-  [GROUP_CRITERIA.ALL]: "FATECAST.Chat.Group.All",
-});
-
 const ROLE_LABELS = Object.freeze({
   leader: "FATECAST.Chat.Role.Leader",
   helper: "FATECAST.Chat.Role.Helper",
@@ -46,6 +42,11 @@ const ROLE_LABELS = Object.freeze({
 const PUBLIC_PHASES = new Set(Object.values(SESSION_PHASES));
 const CANCEL_LOCK = "__cancel__";
 const CLOSE_LOCK = "__close__";
+const ADVANCE_HELP_LOCK = "__advanceHelp__";
+/** Most recent Fatecast cards checked on GM `ready` for sessions that died with a GM reload. */
+const ORPHAN_SCAN_LIMIT = 50;
+/** Upper bound of chat messages walked backwards to find those cards. */
+const ORPHAN_SCAN_MESSAGE_LIMIT = 500;
 
 /** sessionId -> ChatMessage id */
 const messageIndex = new Map();
@@ -121,6 +122,14 @@ function sessionState(session, participants) {
   return "active";
 }
 
+/** Help bonus locked for the leader, or the sum of the helper contributions rolled so far. */
+function accumulatedHelpBonus(gmSession) {
+  if (gmSession.helpFrozen) return finiteOrNull(gmSession.helpBonusTotal) ?? 0;
+  return (gmSession.participants ?? [])
+    .filter((p) => p.role === PARTICIPANT_ROLES.HELPER && p.status === PARTICIPANT_STATUS.ROLLED)
+    .reduce((sum, p) => sum + (finiteOrNull(p.helpBonus) ?? 0), 0);
+}
+
 /**
  * Builds the audience-safe public view of a GM session. Everything published to a ChatMessage
  * (content and flags) MUST derive from this projection, never from the raw GM session.
@@ -136,16 +145,23 @@ function buildPublicView(gmSession) {
   projected.cancelled = Boolean(gmSession.cancelled);
   projected.closed = Boolean(gmSession.closed);
   projected.superseded = Boolean(gmSession.superseded);
+  const isHelp = gmSession.mode === CHECK_MODES.HELP;
+  // Help contributions are judged against the public CD 10, so they are never secret.
+  const helpBonusTotal = isHelp ? accumulatedHelpBonus(gmSession) : null;
+  projected.helpBonusTotal = helpBonusTotal;
+  projected.helpFrozen = isHelp && Boolean(gmSession.helpFrozen);
   projected.participants = projected.participants.map((p) => {
     const raw = rawById.get(p.id) ?? {};
-    const isLeader = gmSession.mode === CHECK_MODES.HELP && raw.role === "leader";
+    const isLeader = isHelp && raw.role === PARTICIPANT_ROLES.LEADER;
+    const isHelperRow = isHelp && raw.role === PARTICIPANT_ROLES.HELPER;
     return {
       ...p,
       tokenUuid: raw.tokenUuid ?? null,
       img: raw.img ?? null,
       baseModifier: finiteOrNull(raw.baseModifier),
       // Before the leader rolls, show the help bonus accumulated so far.
-      helpBonusApplied: finiteOrNull(raw.helpBonusApplied) ?? (isLeader ? finiteOrNull(gmSession.helpBonusTotal) : null),
+      helpBonusApplied: finiteOrNull(raw.helpBonusApplied) ?? (isLeader ? helpBonusTotal : null),
+      helpBonus: isHelperRow && raw.status === PARTICIPANT_STATUS.ROLLED ? finiteOrNull(raw.helpBonus) : null,
       take10: Boolean(raw.take10),
     };
   });
@@ -165,7 +181,11 @@ function buildCardContext(view) {
       roleLabel: ROLE_LABELS[p.role] ?? null,
       img: p.img || "icons/svg/mystery-man.svg",
       modifierText: p.baseModifier === null || p.baseModifier === undefined ? null : signed(p.baseModifier),
-      helpText: p.helpBonusApplied ? signed(p.helpBonusApplied) : null,
+      // Helpers show their own contribution; the leader shows the help bonus applied to them.
+      helpText:
+        p.role === PARTICIPANT_ROLES.HELPER
+          ? (finiteOrNull(p.helpBonus) === null ? null : signed(p.helpBonus))
+          : p.helpBonusApplied ? signed(p.helpBonusApplied) : null,
     };
     // Hidden DC: no natural-20/1 styling either, so the public card stays visually neutral.
     if (hiddenDc) {
@@ -190,22 +210,11 @@ function buildCardContext(view) {
   else if (view.dc === null || view.dc === undefined) dcBadge = { text: game.i18n.localize("FATECAST.Chat.DC.Open"), css: "open" };
   else dcBadge = { text: game.i18n.format("FATECAST.Chat.DC.Value", { dc: view.dc }), css: "value" };
 
-  let groupSummary = null;
-  if (!hiddenDc && view.groupSummary) {
-    const g = view.groupSummary;
-    groupSummary = {
-      criterion: CRITERION_LABELS[g.criterion ?? view.groupCriterion] ?? null,
-      passed: g.passed ?? 0,
-      failed: g.failed ?? 0,
-      pending: g.pending ?? 0,
-      verdict:
-        g.groupSuccess === true
-          ? { label: "FATECAST.Verdict.Success", css: "success" }
-          : g.groupSuccess === false
-            ? { label: "FATECAST.Verdict.Failure", css: "failure" }
-            : null,
-    };
-  }
+  const groupSummary = hiddenDc ? null : groupSummaryView(view.groupSummary, view.groupCriterion);
+  const helpSummary =
+    view.mode === CHECK_MODES.HELP
+      ? { total: signed(finiteOrNull(view.helpBonusTotal) ?? 0), frozen: Boolean(view.helpFrozen) }
+      : null;
 
   const situationalBonus = Number.isFinite(view.situationalBonus) ? view.situationalBonus : 0;
   const isTake10 = view.rollMode === "take10";
@@ -234,6 +243,9 @@ function buildCardContext(view) {
     rollIcon: isTake10 ? "fa-hand-holding" : "fa-dice-d20",
     participants,
     groupSummary,
+    helpSummary,
+    // GM-only "lock help and advance" while helpers are still pending.
+    canAdvanceHelp: isActive && awaitingHelpers,
     state,
     isActive,
     isCancelled: state === "cancelled",
@@ -359,26 +371,12 @@ function resolveUuidSync(uuid) {
   }
 }
 
-/**
- * Ownership of the exact participant document. A token reference is authoritative: if it cannot be
- * resolved or is not owned, access is denied instead of falling back to another (world) Actor.
- */
-function userOwnsParticipant(user, actorUuid, tokenUuid) {
-  if (!user) return false;
-  if (user.isGM) return true;
-  if (tokenUuid) {
-    const actor = resolveUuidSync(tokenUuid)?.actor ?? null;
-    return Boolean(actor?.testUserPermission?.(user, "OWNER"));
-  }
-  if (actorUuid) {
-    const actor = resolveUuidSync(actorUuid);
-    return Boolean(actor?.testUserPermission?.(user, "OWNER"));
-  }
-  return false;
-}
-
+/** Ownership of the exact participant document (tokenUuid first, never falling back to the world Actor). */
 function rowOwned(row) {
-  return userOwnsParticipant(game.user, row.dataset.actorUuid || null, row.dataset.tokenUuid || null);
+  const ref = { actorUuid: row.dataset.actorUuid || null, tokenUuid: row.dataset.tokenUuid || null };
+  // Without any document reference a rendered row is never owned.
+  if (!ref.actorUuid && !ref.tokenUuid) return Boolean(game.user?.isGM);
+  return userOwnsParticipant(game.user, ref, resolveUuidSync);
 }
 
 /** Ownership plus phase eligibility (data-can-roll is rendered from the authoritative phase). */
@@ -402,7 +400,7 @@ function applyCardState(card, sessionId) {
       if (el.matches("[data-fc-action]")) el.classList.toggle("is-busy", locked);
     }
   }
-  for (const [action, lock] of [["cancel", CANCEL_LOCK], ["close", CLOSE_LOCK]]) {
+  for (const [action, lock] of [["cancel", CANCEL_LOCK], ["close", CLOSE_LOCK], ["advanceHelp", ADVANCE_HELP_LOCK]]) {
     const button = card.querySelector(`[data-fc-action='${action}']`);
     if (!button) continue;
     const locked = inFlight.has(lockKey(sessionId, lock));
@@ -446,9 +444,7 @@ async function runLocked(sessionId, key, task) {
     await task();
   } catch (err) {
     console.error(`${MODULE_ID} | Chat card action failed`, err);
-    ui.notifications.error(
-      game.i18n.format("FATECAST.Chat.Errors.ActionFailed", { error: err?.message ?? String(err) }),
-    );
+    ui.notifications.error(game.i18n.format("FATECAST.Chat.Errors.ActionFailed", { error: localizeError(err) }));
   } finally {
     inFlight.delete(key);
     refreshRenderedCards(sessionId);
@@ -459,9 +455,7 @@ async function runLocked(sessionId, key, task) {
 function warnIfRejected(response) {
   if (!response || response.ok !== false) return;
   console.warn(`${MODULE_ID} | Chat card action rejected`, response.error ?? response);
-  ui.notifications.warn(
-    game.i18n.format("FATECAST.Chat.Errors.Rejected", { error: response.message ?? response.error ?? "?" }),
-  );
+  ui.notifications.warn(game.i18n.format("FATECAST.Chat.Errors.Rejected", { error: localizeError(response) }));
 }
 
 async function confirmCancel() {
@@ -509,7 +503,13 @@ function onCardClick(event) {
       if (!game.user?.isGM || !participantId || row?.dataset.canRoll !== "true") return;
       return runLocked(sessionId, lockKey(sessionId, participantId), async () =>
         warnIfRejected(
-          await gmAction({ sessionId, action, participantId, ...(action === "rollFor" ? { attemptId: foundry.utils.randomID() } : {}) }),
+          await gmAction({
+            sessionId,
+            action,
+            participantId,
+            // Rolling on behalf of a PC is an explicit GM decision, so it may override trained-only.
+            ...(action === "rollFor" ? { attemptId: foundry.utils.randomID(), allowUntrainedOverride: true } : {}),
+          }),
         ),
       );
     }
@@ -519,6 +519,12 @@ function onCardClick(event) {
         if (!(await confirmCancel())) return;
         warnIfRejected(await gmAction({ sessionId, action: "cancel", participantId: null }));
       });
+    }
+    case "advanceHelp": {
+      if (!game.user?.isGM) return;
+      return runLocked(sessionId, lockKey(sessionId, ADVANCE_HELP_LOCK), async () =>
+        warnIfRejected(await gmAction({ sessionId, action: "advanceHelp", participantId: null })),
+      );
     }
     case "close": {
       if (!game.user?.isGM) return;
@@ -554,6 +560,7 @@ function revealHiddenDcForGM(card, sessionId) {
     badge.textContent = game.i18n.format("FATECAST.Chat.DC.HiddenValue", { dc: overlay.dc });
     badge.classList.add("fc-gm-reveal");
   }
+  revealGroupSummaryForGM(card, overlay.groupSummary);
   for (const entry of overlay.participants) {
     const row = [...card.querySelectorAll("[data-participant-id]")].find((el) => el.dataset.participantId === entry.id);
     const result = row?.querySelector(".fc-row-result");
@@ -583,10 +590,38 @@ function revealHiddenDcForGM(card, sessionId) {
   }
 }
 
+/** Hidden DC: the public card has no group block, so the GM gets the secret group verdict locally. */
+function revealGroupSummaryForGM(card, summary) {
+  if (!summary || card.querySelector(".fc-card-group")) return;
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = text;
+    return node;
+  };
+  const block = el("div", "fc-card-group fc-gm-reveal", "");
+  if (summary.criterion) block.append(el("span", "fc-group-criterion", game.i18n.localize(summary.criterion)));
+  const passed = game.i18n.localize("FATECAST.Chat.Group.Passed");
+  const failed = game.i18n.localize("FATECAST.Chat.Group.Failed");
+  block.append(el("span", "fc-group-count fc-group-count--passed", `${passed}: ${summary.passed}`));
+  block.append(el("span", "fc-group-count fc-group-count--failed", `${failed}: ${summary.failed}`));
+  if (summary.pending) {
+    block.append(el("span", "fc-group-count", `${game.i18n.localize("FATECAST.Chat.Group.Pending")}: ${summary.pending}`));
+  }
+  if (summary.verdict) {
+    block.append(el("span", `fc-verdict fc-verdict--${summary.verdict.css}`, game.i18n.localize(summary.verdict.label)));
+  }
+  card.querySelector(".fc-card-participants")?.after(block);
+}
+
+function stripCardControls(card) {
+  for (const el of card.querySelectorAll("[data-fc-action], .fc-roll-controls")) el.remove();
+}
+
 /** Strips interactivity from card-like markup that is not a verified GM session card. */
 function neutralizeUntrustedCard(html) {
   for (const card of html.querySelectorAll(".fatecast-chat-card")) {
-    for (const el of card.querySelectorAll("[data-fc-action], .fc-roll-controls")) el.remove();
+    stripCardControls(card);
     card.removeAttribute("data-session-id");
   }
 }
@@ -600,6 +635,12 @@ function onRenderChatMessageHTML(message, html) {
   }
   const card = html.querySelector(".fatecast-chat-card");
   if (!card) return;
+  // Its session died with a GM reload: never render live controls for it.
+  if (message.flags?.[MODULE_ID]?.ended === true) {
+    stripCardControls(card);
+    html.classList.add("fatecast-message");
+    return;
+  }
 
   card.dataset.sessionId = sessionId;
   if (message.id) messageIndex.set(sessionId, message.id);
@@ -626,6 +667,67 @@ function onDeleteChatMessage(message) {
   const sessionId = message?.flags?.[MODULE_ID]?.sessionId;
   if (typeof sessionId !== "string" || messageIndex.get(sessionId) !== message.id) return;
   messageIndex.delete(sessionId);
+}
+
+/** Card markup with every live control removed (an active card gets an "ended" banner); null if nothing is live. */
+function endedCardContent(content) {
+  const template = document.createElement("template");
+  template.innerHTML = String(content ?? "");
+  const card = template.content.querySelector(".fatecast-chat-card");
+  if (!card?.querySelector("[data-fc-action]")) return null;
+  stripCardControls(card);
+  if (card.classList.contains("fc-state-active")) {
+    card.classList.replace("fc-state-active", "fc-state-closed");
+    const footer = card.querySelector(".fc-card-footer");
+    if (footer) {
+      const banner = document.createElement("span");
+      banner.className = "fc-banner fc-banner--closed";
+      banner.textContent = game.i18n.localize("FATECAST.Chat.Status.Ended");
+      footer.replaceChildren(banner);
+    }
+  }
+  return template.innerHTML;
+}
+
+/**
+ * Walks the chat log backwards and returns (oldest first) the last `limit` verified Fatecast
+ * cards within the last `messageLimit` messages, so ordinary chat traffic never hides a card.
+ */
+export function recentSessionCards(messages, { limit = ORPHAN_SCAN_LIMIT, messageLimit = ORPHAN_SCAN_MESSAGE_LIMIT } = {}) {
+  const list = Array.isArray(messages) ? messages : [];
+  const cards = [];
+  const stop = Math.max(0, list.length - messageLimit);
+  for (let i = list.length - 1; i >= stop && cards.length < limit; i -= 1) {
+    const sessionId = verifiedSessionId(list[i]);
+    if (sessionId) cards.push({ message: list[i], sessionId });
+  }
+  return cards.reverse();
+}
+
+/**
+ * Sessions live only in the active GM's memory, so a GM reload orphans their cards. Marks recent
+ * cards whose session is unknown as ended and strips their controls, so no button is left that
+ * could only answer SESSION_NOT_FOUND. Active GM only; returns how many cards were closed.
+ */
+export async function closeOrphanSessionCards({
+  limit = ORPHAN_SCAN_LIMIT,
+  messageLimit = ORPHAN_SCAN_MESSAGE_LIMIT,
+} = {}) {
+  if (!isAuthoritativeGM()) return 0;
+  const manager = getSessionManager();
+  let closed = 0;
+  for (const { message, sessionId } of recentSessionCards(game.messages?.contents, { limit, messageLimit })) {
+    if (manager.getSession(sessionId) || message.flags?.[MODULE_ID]?.ended === true) continue;
+    const content = endedCardContent(message.content);
+    if (content === null) continue;
+    try {
+      await enqueue(sessionId, () => message.update({ content, [`flags.${MODULE_ID}.ended`]: true }));
+      closed += 1;
+    } catch (err) {
+      console.warn(`${MODULE_ID} | failed to close orphan card ${message.id}`, err);
+    }
+  }
+  return closed;
 }
 
 /** Registers chat hooks once. */

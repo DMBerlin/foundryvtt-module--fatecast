@@ -3,6 +3,7 @@ import { registerSettings } from "./settings.mjs";
 import * as rules from "./t20/rules.mjs";
 import * as adapter from "./t20/adapter.mjs";
 import {
+  broadcastResync,
   getActiveSession,
   getLatestSession,
   getSessionManager,
@@ -12,28 +13,30 @@ import {
   startSession,
 } from "./socket.mjs";
 import { openRequester } from "./apps/requester.mjs";
-import { initChatHooks, publishSessionCard, updateSessionCard } from "./chat.mjs";
+import { closeOrphanSessionCards, initChatHooks, publishSessionCard, updateSessionCard } from "./chat.mjs";
 import { closePopup, ownsParticipant, playRollVisual, syncPopupSession } from "./apps/roll-popup.mjs";
 import { shouldPlayDsnFallback } from "./apps/popup-audience.mjs";
 import { animateRoll3D, isDsnAvailable } from "./dice/dsn-bridge.mjs";
 import { SESSION_EVENTS, isSessionTerminal } from "./session.mjs";
+import { VisualAttemptTracker } from "./visual-tracker.mjs";
 
-// Insertion-ordered so the oldest attempts are pruned first.
-const seenVisualAttempts = new Set();
-const SEEN_VISUAL_LIMIT = 200;
+// Hydration snapshots (initial load, F5, reconnect) seed their rolls without replaying their dice.
+const visualAttempts = new VisualAttemptTracker();
 
-/** Marks a roll attempt as visualized; false when it already was. */
-function claimVisualAttempt(sessionId, participantId, attemptId) {
-  const key = `${sessionId}:${participantId}:${attemptId}`;
-  if (seenVisualAttempts.has(key)) return false;
-  seenVisualAttempts.add(key);
-  while (seenVisualAttempts.size > SEEN_VISUAL_LIMIT) seenVisualAttempts.delete(seenVisualAttempts.values().next().value);
-  return true;
+// A GM that just connected may still be initializing (no query handlers yet): retry once.
+const HYDRATION_RETRY_MS = 1500;
+
+async function hydrateFromGM({ retry = false } = {}) {
+  const response = await getActiveSession({ hydrate: true }).catch((err) => ({ ok: false, error: err }));
+  if (response?.ok || !retry) return response;
+  await new Promise((resolve) => setTimeout(resolve, HYDRATION_RETRY_MS));
+  return getActiveSession({ hydrate: true }).catch((err) => ({ ok: false, error: err }));
 }
 
+/** Only the active GM runs sessions; assistant or secondary GMs would get NOT_ACTIVE_GM. */
 function isActiveGMUser() {
   const activeGM = game.users?.activeGM;
-  return Boolean(game.user?.isGM && activeGM && activeGM.id === game.user.id);
+  return Boolean(game.user?.isGM && activeGM && activeGM === game.user);
 }
 
 // Chat cards are written only from the active GM's own authoritative SessionManager state,
@@ -48,7 +51,7 @@ function publishChatCard(sessionId, eventType) {
   write(gmView).catch((err) => console.error(`${MODULE_ID} | chat card write failed`, err));
 }
 
-async function handleSessionUpdate(session, eventType) {
+async function handleSessionUpdate(session, eventType, { hydrate = false } = {}) {
   if (!session) {
     closePopup();
     return;
@@ -56,15 +59,15 @@ async function handleSessionUpdate(session, eventType) {
 
   if (isActiveGMUser()) publishChatCard(session.sessionId, eventType);
 
+  // Collected before any await so concurrent snapshots never claim the same attempt twice.
+  const freshRolls = visualAttempts.collect(session, { hydrate });
   // The popup reconciles its own lifetime (closed / superseded / other delivery / newer session).
   await syncPopupSession(session, eventType);
   // Closed, superseded or cancelled sessions never start a new 3D/Popup roll.
   if (isSessionTerminal(session)) return;
 
   // Trigger visual roll animation once per newly rolled attemptId.
-  for (const p of session.participants ?? []) {
-    if (p.status !== "rolled" || !p.attemptId) continue;
-    if (!claimVisualAttempt(session.sessionId, p.id, p.attemptId)) continue;
+  for (const p of freshRolls) {
     const visualEvent = {
       sessionId: session.sessionId,
       participantId: p.id,
@@ -100,7 +103,7 @@ Hooks.once("init", () => {
     editable: [{ key: "KeyR", modifiers: ["Alt"] }],
     restricted: true,
     onDown: () => {
-      if (!game.user?.isGM) return false;
+      if (!isActiveGMUser()) return false;
       openRequester();
       return true;
     },
@@ -123,7 +126,7 @@ Hooks.once("init", () => {
 });
 
 Hooks.on("getSceneControlButtons", (controls) => {
-  if (!game.user?.isGM) return;
+  if (!isActiveGMUser()) return;
   const tokenControls = controls?.tokens;
   if (!tokenControls?.tools) return;
   tokenControls.tools[MODULE_ID] = {
@@ -132,16 +135,30 @@ Hooks.on("getSceneControlButtons", (controls) => {
     icon: "fa-solid fa-dice-d20",
     order: 99,
     button: true,
-    visible: game.user.isGM,
+    visible: isActiveGMUser(),
     onChange: () => openRequester(),
   };
+});
+
+// A GM that connects after the players becomes the authority: resync the active session from it.
+Hooks.on("userConnected", (user, connected) => {
+  if (!user?.isGM) return;
+  // The active GM may have changed, and with it who gets the Requester button.
+  if (game.user?.isGM) ui.controls?.render?.();
+  if (!connected || isActiveGMUser()) return;
+  hydrateFromGM({ retry: true }).catch(() => {});
 });
 
 Hooks.once("ready", () => {
   initTransport({ onUpdate: handleSessionUpdate });
 
-  if (!game.user?.isGM) {
-    getActiveSession().catch(() => {});
+  if (isActiveGMUser()) {
+    // Sessions live only in this GM's memory: cards from before a reload can no longer be acted on.
+    closeOrphanSessionCards().catch((err) => console.warn(`${MODULE_ID} | orphan card sweep failed`, err));
+    // Clients that connected before this GM was ready resync against it now.
+    broadcastResync();
+  } else {
+    hydrateFromGM().catch(() => {});
   }
 
   console.log(`${MODULE_ID} | Ready (Foundry ${game.version}, Tormenta20 ${game.system.version})`);

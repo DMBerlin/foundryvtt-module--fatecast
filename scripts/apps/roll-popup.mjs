@@ -10,6 +10,8 @@ import {
 import { calculateHelpBonus, extractNatural } from "../t20/rules.mjs";
 import { SESSION_EVENTS, isParticipantRollable, isSessionTerminal } from "../session.mjs";
 import { gmAction, requestRoll } from "../socket.mjs";
+import { localizeError } from "../errors.mjs";
+import { userOwnsParticipant } from "../ownership.mjs";
 import {
   isPersonalIndividualSession,
   scopedProgress,
@@ -149,14 +151,9 @@ const isSkipped = (p) => p?.status === "skipped";
 const isPending = (p) =>
   Boolean(p) && !isSkipped(p) && num(p.total) === null && (PENDING_STATUSES.has(p.status) || p.status == null);
 
+/** tokenUuid-first ownership of the exact participant document (same rule as the Chat card and the GM). */
 export function ownsParticipant(p) {
-  const userId = game.user?.id;
-  if (!p || !userId) return false;
-  if (Array.isArray(p.ownerUserIds) && p.ownerUserIds.includes(userId)) return true;
-  if (Array.isArray(p.ownerIds) && p.ownerIds.includes(userId)) return true;
-  if (p.userId && p.userId === userId) return true;
-  const doc = resolveDoc(p.actorUuid);
-  return Boolean((doc?.actor ?? doc)?.isOwner);
+  return userOwnsParticipant(game.user, p, resolveDoc);
 }
 
 /** Pending, allowed by the authoritative phase (Help: helpers first, then the leader), and owned. */
@@ -1451,7 +1448,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     }
     if (failure !== null) {
       console.warn(`${MODULE_ID} | roll request failed`, failure);
-      ui.notifications?.warn(L("FATECAST.Popup.Errors.RequestFailed"));
+      ui.notifications?.warn(F("FATECAST.Popup.Errors.RequestFailed", { error: localizeError(failure) }));
     }
     if (this.#closed || this.fcState !== st || st.disposed || st.submitting !== participantId) return;
     if (failure !== null) {
@@ -1481,15 +1478,16 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
         sessionId: st.sessionId,
         action,
         participantId: participantId || undefined,
-        ...(action === "rollFor" ? { attemptId: foundry.utils.randomID() } : {}),
+        // Rolling on behalf of a PC is an explicit GM decision, so it may override trained-only.
+        ...(action === "rollFor" ? { attemptId: foundry.utils.randomID(), allowUntrainedOverride: true } : {}),
       });
       if (response && response.ok === false) {
         console.warn(`${MODULE_ID} | GM action "${action}" rejected`, response.error ?? response);
-        ui.notifications?.warn(L("FATECAST.Popup.Errors.ActionFailed"));
+        ui.notifications?.warn(F("FATECAST.Popup.Errors.ActionFailed", { error: localizeError(response) }));
       }
     } catch (err) {
       console.warn(`${MODULE_ID} | GM action "${action}" failed`, err);
-      ui.notifications?.warn(L("FATECAST.Popup.Errors.ActionFailed"));
+      ui.notifications?.warn(F("FATECAST.Popup.Errors.ActionFailed", { error: localizeError(err) }));
     } finally {
       st.gmPending.delete(key);
       if (button?.isConnected) button.disabled = false;

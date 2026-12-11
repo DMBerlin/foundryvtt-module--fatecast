@@ -93,7 +93,9 @@
         "RollMode": "Roll mode",
         "RollModeHint": "Set by the GM; players cannot change it.",
         "GroupCriterion": "Group criterion",
-        "Delivery": "Delivery"
+        "Delivery": "Delivery",
+        "AllowUntrained": "Allow untrained",
+        "AllowUntrainedHint": "Untrained characters may roll skills that require training."
       },
       "Criteria": {
         "Individual": "Individual (each on their own)",
@@ -117,7 +119,7 @@
         "Vanished": "Some selected targets are no longer in the scene: {names}. Review the selection and submit again."
       },
       "Preview": {
-        "Untrained": "Trained Only",
+        "Untrained": "Untrained",
         "UntrainedHint": "This character is untrained in this skill, which requires training."
       },
       "Validation": {
@@ -137,7 +139,9 @@
       },
       "Errors": {
         "GMOnly": "Only the GM can open the Fatecast Requester.",
-        "StartFailed": "Failed to start the check: {error}"
+        "StartFailed": "Failed to start the check: {error}",
+        "Unavailable": "Check unavailable for: {names}. They will not be able to roll.",
+        "UntrainedBlocked": "Untrained (skill requires training): {names}."
       }
     },
     "Chat": {
@@ -156,7 +160,8 @@
         "Completed": "Check completed",
         "WaitingHelpers": "Waiting for helpers",
         "Closed": "Check closed",
-        "Superseded": "Replaced by a new check"
+        "Superseded": "Replaced by a new check",
+        "Ended": "Check ended (the GM reloaded)"
       },
       "Role": {
         "Leader": "Leader",
@@ -169,7 +174,8 @@
         "RollFor": "Roll for PC",
         "Skip": "Skip",
         "Cancel": "Cancel check",
-        "Close": "Close check"
+        "Close": "Close check",
+        "AdvanceHelp": "Lock help and advance"
       },
       "Group": {
         "Individual": "Individual",
@@ -186,6 +192,10 @@
       "Errors": {
         "ActionFailed": "Fatecast action failed: {error}",
         "Rejected": "Fatecast: the GM rejected the action ({error})"
+      },
+      "Help": {
+        "Total": "Accumulated help",
+        "Locked": "Locked"
       }
     },
     "Popup": {
@@ -249,9 +259,40 @@
         "CloseAll": "Close for all"
       },
       "Errors": {
-        "RequestFailed": "Fatecast: the roll request could not be delivered to the GM.",
-        "ActionFailed": "Fatecast: the GM action failed."
+        "RequestFailed": "Fatecast: could not send the roll to the GM ({error}).",
+        "ActionFailed": "Fatecast: the GM action failed ({error})."
       }
+    },
+    "Errors": {
+      "Unknown": "Unexpected error ({code}).",
+      "NotActiveGM": "Only the active GM can perform this action.",
+      "NoActiveGM": "No active GM is connected.",
+      "GMUnreachable": "The GM did not respond in time. Please try again.",
+      "NotAuthorized": "You are not allowed to perform this action.",
+      "ActorNotFound": "Character not found.",
+      "InvalidMode": "Invalid or not yet supported check mode.",
+      "InvalidParticipants": "Invalid participants for this check.",
+      "InvalidDC": "Invalid DC.",
+      "InvalidCriterion": "Invalid group criterion.",
+      "DuplicateSession": "This check has already started.",
+      "InvalidAction": "Invalid action.",
+      "InvalidAttempt": "Invalid roll attempt.",
+      "SessionNotFound": "This check is no longer active.",
+      "SessionClosed": "This check has already been closed.",
+      "SessionCancelled": "This check was cancelled.",
+      "SessionResolved": "This check is already complete.",
+      "ParticipantNotFound": "Participant not found in this check.",
+      "ParticipantNotPending": "This participant has already rolled or was skipped.",
+      "WrongPhase": "Action unavailable in this phase of the check.",
+      "RollUnavailable": "This check could not be rolled.",
+      "TrainedOnlyBlocked": "This skill requires training; the character is untrained.",
+      "SkillNotFound": "Skill not found on the sheet.",
+      "OficioUnresolved": "Choose a specific Craft for this character.",
+      "AttributeNotFound": "Attribute not found on the sheet.",
+      "AlternateAttributeUnsupported": "Alternate attribute not supported for this skill.",
+      "InvalidModifier": "Invalid modifier.",
+      "CheckUndefined": "No check defined.",
+      "InvalidRoll": "Invalid roll."
     }
   }
 }

@@ -24,7 +24,8 @@ export function registerSettings() {
     name: "FATECAST.Settings.ChatLogMode.Name",
     hint: "FATECAST.Settings.ChatLogMode.Hint",
     scope: "world",
-    config: true,
+    // Hidden until more than one chat output mode is actually implemented.
+    config: false,
     type: String,
     default: CHAT_LOG_MODES.NATIVE_AND_SUMMARY,
     choices: {

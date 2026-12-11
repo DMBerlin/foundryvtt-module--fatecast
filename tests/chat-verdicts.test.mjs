@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gmHiddenDcOverlay, verdictFor } from "../scripts/chat-verdicts.mjs";
+import { gmHiddenDcOverlay, groupSummaryView, verdictFor } from "../scripts/chat-verdicts.mjs";
 
 const rolled = (id, extra = {}) => ({ id, status: "rolled", total: 18, ...extra });
 
@@ -44,4 +44,31 @@ test("gmHiddenDcOverlay: a player-safe projection reveals nothing", () => {
   const overlay = gmHiddenDcOverlay({ hiddenDc: true, participants: [rolled("a")] });
   assert.equal(overlay.dc, null);
   assert.deepEqual(overlay.participants.map((p) => [p.verdict, p.margin]), [[null, null]]);
+});
+
+test("gmHiddenDcOverlay: the GM gets the secret group verdict of a hidden-DC group check", () => {
+  const overlay = gmHiddenDcOverlay({
+    hiddenDc: true,
+    dc: 15,
+    groupCriterion: "majority",
+    groupSummary: { criterion: "majority", passed: 2, failed: 1, pending: 0, groupSuccess: true },
+    participants: [rolled("a", { success: true }), rolled("b", { success: true }), rolled("c", { success: false })],
+  });
+  assert.deepEqual(overlay.groupSummary, {
+    criterion: "FATECAST.Chat.Group.Majority",
+    passed: 2,
+    failed: 1,
+    pending: 0,
+    verdict: { label: "FATECAST.Verdict.Success", css: "success" },
+  });
+  // Without a group summary (e.g. Individual) the overlay carries none.
+  assert.equal(gmHiddenDcOverlay({ hiddenDc: true, dc: 15, participants: [] }).groupSummary, null);
+});
+
+test("groupSummaryView: undecided groups have no verdict and fall back to the session criterion", () => {
+  const view = groupSummaryView({ passed: 1, failed: 0, pending: 2, groupSuccess: null }, "all");
+  assert.equal(view.criterion, "FATECAST.Chat.Group.All");
+  assert.equal(view.pending, 2);
+  assert.equal(view.verdict, null);
+  assert.equal(groupSummaryView(null), null);
 });

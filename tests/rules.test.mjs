@@ -223,3 +223,50 @@ test("projectSessionForAudience strips dc, margin, success, and groupSuccess whe
   assert.equal(gmView.participants[0].success, false);
   assert.equal(gmView.participants[0].margin, -3);
 });
+
+test("evaluateGroupCheck: an open group check (dc: null) where everyone rolled has nothing pending", () => {
+  const open = (status) => ({ status, success: null });
+  const done = evaluateGroupCheck([open("rolled"), open("rolled"), { status: "skipped", skipped: true }], GROUP_CRITERIA.ALL);
+  assert.deepEqual(
+    [done.totalEligible, done.passed, done.failed, done.pending, done.groupSuccess],
+    [2, 0, 0, 0, null],
+  );
+  const partial = evaluateGroupCheck([open("rolled"), open("pending")], GROUP_CRITERIA.MAJORITY);
+  assert.equal(partial.pending, 1);
+  assert.equal(partial.groupSuccess, null);
+  assert.equal(evaluateGroupCheck([{ rolled: true, success: null }]).pending, 0);
+});
+
+test("evaluateGroupCheck: status is authoritative, success is the fallback without one", () => {
+  // A pending entry never counts as completed, whatever its success field says.
+  const stale = evaluateGroupCheck([{ status: "pending", success: true }, { status: "rolled", success: true }], GROUP_CRITERIA.ALL);
+  assert.equal(stale.pending, 1);
+  assert.equal(stale.passed, 1);
+  assert.equal(stale.groupSuccess, null);
+  const decided = evaluateGroupCheck([{ status: "rolled", success: true }, { status: "rolled", success: true }], GROUP_CRITERIA.ALL);
+  assert.equal(decided.groupSuccess, true);
+  // Legacy entries without status still use the boolean verdict.
+  assert.equal(evaluateGroupCheck([{ success: false }, {}], GROUP_CRITERIA.ALL).pending, 1);
+});
+
+test("evaluateGroupCheck: status overrides stale rolled/skipped fields", () => {
+  // status "pending" stays pending even with a stale rolled flag; status "skipped" leaves the denominator.
+  const result = evaluateGroupCheck(
+    [
+      { status: "pending", rolled: true, success: true },
+      { status: "skipped", success: false },
+      { status: "rolled", success: true },
+    ],
+    GROUP_CRITERIA.ALL,
+  );
+  assert.deepEqual(
+    [result.totalEligible, result.passed, result.failed, result.pending, result.groupSuccess],
+    [2, 1, 0, 1, null],
+  );
+  // A stale skipped flag never removes an entry whose status says it rolled.
+  const rolled = evaluateGroupCheck([{ status: "rolled", skipped: true, success: false }], GROUP_CRITERIA.ALL);
+  assert.deepEqual([rolled.totalEligible, rolled.failed, rolled.groupSuccess], [1, 1, false]);
+  // Without status, the legacy skipped/rolled fields still apply.
+  const legacy = evaluateGroupCheck([{ skipped: true }, { rolled: true, success: true }], GROUP_CRITERIA.ALL);
+  assert.deepEqual([legacy.totalEligible, legacy.pending, legacy.groupSuccess], [1, 0, true]);
+});

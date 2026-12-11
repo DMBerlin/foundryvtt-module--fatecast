@@ -1,6 +1,8 @@
 import { startSession } from "../socket.mjs";
+import { localizeError } from "../errors.mjs";
 import {
   SESSION_ROLL_MODES,
+  SUPPORTED_MODES,
   SITUATIONAL_BONUS_MAX,
   SITUATIONAL_BONUS_MIN,
   normalizeSessionRollMode,
@@ -11,6 +13,7 @@ import {
   listAttributeChoices,
   listSkillChoices,
   previewParticipantModifier,
+  resolveCraftPrefill,
 } from "../t20/adapter.mjs";
 import {
   CHECK_MODES,
@@ -23,6 +26,21 @@ import {
 } from "../constants.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+
+/** Warns the GM on launch about participants whose check could not be prepared or who will be blocked. */
+function warnUnavailableParticipants(session) {
+  const participants = Array.isArray(session?.participants) ? session.participants : [];
+  const names = (list) => list.map((p) => p.name || p.id).join(", ");
+  const unavailable = participants.filter((p) => p.checkError);
+  if (unavailable.length) {
+    ui.notifications.warn(game.i18n.format("FATECAST.Requester.Errors.Unavailable", { names: names(unavailable) }));
+  }
+  if (session?.allowUntrainedOverride) return;
+  const blocked = participants.filter((p) => !p.checkError && p.trainedOnlyBlocked);
+  if (blocked.length) {
+    ui.notifications.warn(game.i18n.format("FATECAST.Requester.Errors.UntrainedBlocked", { names: names(blocked) }));
+  }
+}
 
 const TEMPLATE = `modules/${MODULE_ID}/templates/requester.hbs`;
 const CHECK_TYPES = Object.freeze({ SKILL: "skill", ATTRIBUTE: "attribute" });
@@ -170,6 +188,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       dc: null,
       dcInvalid: false,
       hiddenDc: false,
+      allowUntrainedOverride: false,
+      oficioKey: null,
       situationalBonus: 0,
       rollMode: SESSION_ROLL_MODES.NORMAL,
       groupCriterion: GROUP_CRITERIA.INDIVIDUAL,
@@ -207,7 +227,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     const s = this.#formState;
     const before = this.#snapshot();
 
-    if (Object.values(CHECK_MODES).includes(prefill.mode)) this.#changeMode(prefill.mode);
+    // Opposed and Extended are not implemented yet, so they can't be prefilled either.
+    if (SUPPORTED_MODES.includes(prefill.mode)) this.#changeMode(prefill.mode);
     if (Object.values(DELIVERY_MODES).includes(prefill.delivery)) s.delivery = prefill.delivery;
     if (Object.values(GROUP_CRITERIA).includes(prefill.groupCriterion)) s.groupCriterion = prefill.groupCriterion;
     if (typeof prefill.title === "string") s.title = prefill.title;
@@ -217,6 +238,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       s.dcInvalid = invalid;
     }
     if ("hiddenDc" in prefill) s.hiddenDc = Boolean(prefill.hiddenDc);
+    if ("allowUntrainedOverride" in prefill) s.allowUntrainedOverride = Boolean(prefill.allowUntrainedOverride);
+    if ("oficioKey" in prefill) s.oficioKey = typeof prefill.oficioKey === "string" && prefill.oficioKey ? prefill.oficioKey : null;
     if ("situationalBonus" in prefill) s.situationalBonus = normalizeSessionSituationalBonus(prefill.situationalBonus);
     if ("rollMode" in prefill) s.rollMode = normalizeSessionRollMode(prefill.rollMode);
     else if (prefill.take10 === true) s.rollMode = SESSION_ROLL_MODES.TAKE10;
@@ -231,7 +254,11 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       if (prefill.attributeKey) s.attributeKey = String(prefill.attributeKey);
     } else if (prefill.skillKey || prefill.checkType === CHECK_TYPES.SKILL) {
       s.checkType = CHECK_TYPES.SKILL;
-      if (prefill.skillKey) s.skillKey = String(prefill.skillKey);
+      if (prefill.skillKey) {
+        s.skillKey = String(prefill.skillKey);
+        // A generic "ofic" + oficioKey prefill selects the matching concrete craft chip.
+        Object.assign(s, resolveCraftPrefill(s.skillKey, s.oficioKey, this.#skills()));
+      }
       if (prefill.attributeKey) s.altAttribute = String(prefill.attributeKey);
     } else if (prefill.attributeKey) {
       s.checkType = CHECK_TYPES.ATTRIBUTE;
@@ -470,7 +497,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       label: skillByKey.get(key)?.label ?? key.toUpperCase(),
       active: s.checkType === CHECK_TYPES.SKILL && s.skillKey === key,
     }));
-    context.modes = Object.values(CHECK_MODES).map((value) => ({
+    context.modes = SUPPORTED_MODES.map((value) => ({
       value,
       label: MODE_LABELS[value],
       active: s.mode === value,
@@ -513,6 +540,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     context.dcMax = DC_MAX;
     context.dcPresets = T20_DC_PRESETS.map((value) => ({ value, active: s.dc === value }));
     context.hiddenDc = s.hiddenDc;
+    context.allowUntrainedOverride = s.allowUntrainedOverride;
     context.situationalBonus = s.situationalBonus;
     context.bonusMin = SITUATIONAL_BONUS_MIN;
     context.bonusMax = SITUATIONAL_BONUS_MAX;
@@ -547,6 +575,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       checkType: s.checkType,
       skillKey: s.checkType === CHECK_TYPES.SKILL ? s.skillKey : null,
       attributeKey: this.#effectiveAttributeKey(),
+      oficioKey: s.checkType === CHECK_TYPES.SKILL ? s.oficioKey : null,
     };
 
     context.targets = await Promise.all(
@@ -554,7 +583,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
         const isLeader = isHelp && s.leaderId === t.id;
         const isHelper = isHelp && !isLeader && s.helperIds.has(t.id);
         const included = isHelp ? isLeader || isHelper : s.selectedIds.has(t.id);
-        const row = { ...t, isLeader, isHelper, included, preview: null, previewError: false };
+        const row = { ...t, isLeader, isHelper, included, preview: null, previewError: false, previewErrorText: "" };
         if (!included || !hasCheck) return row;
         try {
           const preview = await previewParticipantModifier(t, query);
@@ -563,7 +592,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
               modifier: formatModifier(preview.total),
               negative: Number(preview.total) < 0,
               attribute: attrLabel(preview.attributeKey ?? query.attributeKey),
-              untrainedBlocked: Boolean(preview.untrainedBlocked),
+              // The GM override lets untrained characters roll, so the warning would be misleading.
+              trainedOnlyBlocked: Boolean(preview.trainedOnlyBlocked) && !s.allowUntrainedOverride,
               tooltip: Array.isArray(preview.breakdown)
                 ? preview.breakdown.map((b) => `${b?.label ?? ""} ${formatModifier(b?.value)}`.trim()).join(" · ")
                 : (preview.label ?? ""),
@@ -572,6 +602,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
         } catch (err) {
           console.warn(`${MODULE_ID} | Modifier preview failed for ${t.name}`, err);
           row.previewError = true;
+          row.previewErrorText = localizeError(err);
         }
         return row;
       }),
@@ -703,6 +734,10 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       case "hiddenDc":
         s.hiddenDc = el.checked;
         break;
+      case "allowUntrainedOverride":
+        s.allowUntrainedOverride = el.checked;
+        this.#renderParts("targets");
+        break;
       case "situationalBonus":
         this.#setSituational(el.validity?.badInput ? 0 : el.value);
         break;
@@ -750,7 +785,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
 
   static _onSetMode(_event, target) {
     const mode = target.dataset.mode;
-    if (!Object.values(CHECK_MODES).includes(mode) || mode === this.#formState.mode) return;
+    if (!SUPPORTED_MODES.includes(mode) || mode === this.#formState.mode) return;
     this.#changeMode(mode);
     this.#renderParts("check", "rules", "targets", "footer");
   }
@@ -869,8 +904,10 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       checkType: s.checkType,
       skillKey: s.checkType === CHECK_TYPES.SKILL ? s.skillKey : null,
       attributeKey: this.#effectiveAttributeKey(),
+      oficioKey: s.checkType === CHECK_TYPES.SKILL ? s.oficioKey : null,
       dc: s.dc,
       hiddenDc: s.hiddenDc,
+      allowUntrainedOverride: s.allowUntrainedOverride,
       situationalBonus: normalizeSessionSituationalBonus(s.situationalBonus),
       rollMode: normalizeSessionRollMode(s.rollMode),
       groupCriterion: s.mode === CHECK_MODES.GROUP ? s.groupCriterion : GROUP_CRITERIA.INDIVIDUAL,
@@ -885,13 +922,12 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     let started = false;
     try {
       await this.#renderParts("footer");
-      await startSession(payload);
+      const session = await startSession(payload);
       started = true;
+      warnUnavailableParticipants(session);
     } catch (err) {
       console.error(`${MODULE_ID} | startSession failed`, err);
-      ui.notifications.error(
-        game.i18n.format("FATECAST.Requester.Errors.StartFailed", { error: err?.message ?? String(err) }),
-      );
+      ui.notifications.error(game.i18n.format("FATECAST.Requester.Errors.StartFailed", { error: localizeError(err) }));
     } finally {
       s.submitting = false;
     }

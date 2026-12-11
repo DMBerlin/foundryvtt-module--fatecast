@@ -795,7 +795,8 @@
   flex: 1 1 0;
 }
 
-.fatecast-chat-card .fc-card-group {
+.fatecast-chat-card .fc-card-group,
+.fatecast-chat-card .fc-card-help {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

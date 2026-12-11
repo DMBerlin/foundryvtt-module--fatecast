@@ -20,3 +20,21 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e e
 - Chave de Reflexos corrigida de `ref` para `refl` (conforme `tormenta20` 1.6.6/1.6.7).
 - Regra padrão de 20/1 natural alinhada ao RAW de Tormenta20 JDA (p. 221) e tratamento seguro de testes sem CD (`dc == null`).
 - Progresso de Teste Estendido refatorado para log ordenado de eventos com congelamento no primeiro limiar terminal.
+- Perícias "Somente Treinado": o aviso "Não treinado" do Solicitador e o bloqueio no lançamento usam o campo correto (`trainedOnlyBlocked`); o Mestre pode marcar "Permitir não treinados", e "Rolar pelo PJ" ignora o bloqueio.
+- Erros do Mestre, da sessão e do adaptador aparecem como mensagens traduzidas (pt-BR/en) no Chat, no Popup e no Solicitador, em vez de códigos crus.
+- Testes de atributo somam os bônus oficiais do `tormenta20` 1.6.7 (`modificadores.atributos`: `geral`, `fisicos`, `mentais` e por atributo) via `getRollData()`.
+- O Solicitador oferece só os modos implementados (Individual, Grupo, Ajuda), e a descrição do manifesto deixou de anunciar Oposto/Estendido.
+- `CONFIG.T20.oficios` (um `Set` no 1.6.7) é reconhecido; perícias que não puderem ser preparadas são sinalizadas e o Mestre é avisado ao lançar, em vez de entrarem com modificador 0.
+- Recarregar a página (F5) no modo Chat não repete mais o dado 3D de rolagens anteriores.
+- Esforço em Grupo sem CD não mostra mais participantes "pendentes" depois que todos rolaram.
+- Consultas ao Mestre expiram em 10 s; rolagens nunca esperam resolvedores manuais de dados; a sessão é ressincronizada quando o Mestre conecta depois dos jogadores; apenas o Mestre ativo vê o atalho e o botão do Solicitador; sessões encerradas antigas são descartadas (até 25).
+- Tokens não vinculados não marcam mais o Ator-base como selecionado; a posse de participantes no Popup prioriza o `tokenUuid`, como no Chat.
+- O card de Chat da Ajuda mostra o bônus acumulado e o botão "Travar ajuda e avançar" para o Mestre; com CD oculta, o Mestre vê o veredito secreto do grupo; ajudantes em resistências mantêm o 20/1 automático.
+- Ao recarregar, o Mestre encerra os cards de sessões perdidas (sem botões mortos); a configuração de modo do log de Chat ficou oculta até haver mais de um modo.
+- `tools/check.mjs` funciona em caminhos com espaços e valida todos os `lang/*.json` (JSON válido e paridade de chaves do `en.json`).
+- Bônus de atributo usam os aliases oficiais `@atributo`, `@fisicos` e `@mentais` do `getRollData()` (com fallback para `modificadores.atributos`), sem contagem dupla, e somam frações antes de truncar.
+- Rolagens usam a perícia/atributo/Ofício preparados para cada participante; prefill `ofic` + `oficioKey` seleciona o Ofício correspondente no Solicitador.
+- Clientes já conectados animam a primeira rolagem recebida ao vivo, enquanto F5/reconexão continuam sem repetir dados; sessões grandes não perdem o rastreio de rolagens já exibidas.
+- Ao ficar pronto, o Mestre ativo pede ressincronização aos clientes, e a ressincronização de um Mestre recém-conectado é repetida uma vez se ele ainda estiver inicializando.
+- A varredura de cards órfãos considera os últimos 50 cards do Fatecast (até 500 mensagens), sem ser escondida por mensagens comuns.
+- `evaluateGroupCheck` trata `status` como autoritativo (`skipped`, `pending`, `rolled`) sobre campos `rolled`/`skipped` desatualizados.

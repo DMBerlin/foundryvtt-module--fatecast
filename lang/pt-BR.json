@@ -93,7 +93,9 @@
         "RollMode": "Modo de rolagem",
         "RollModeHint": "Definido pelo Mestre; jogadores não podem alterar.",
         "GroupCriterion": "Critério do grupo",
-        "Delivery": "Entrega"
+        "Delivery": "Entrega",
+        "AllowUntrained": "Permitir não treinados",
+        "AllowUntrainedHint": "Personagens sem treinamento podem rolar perícias que exigem treinamento."
       },
       "Criteria": {
         "Individual": "Individual (cada um por si)",
@@ -117,7 +119,7 @@
         "Vanished": "Alguns alvos selecionados não estão mais na cena: {names}. Revise a seleção e envie novamente."
       },
       "Preview": {
-        "Untrained": "Somente Treinado",
+        "Untrained": "Não treinado",
         "UntrainedHint": "Este personagem não é treinado nesta perícia, que exige treinamento."
       },
       "Validation": {
@@ -137,7 +139,9 @@
       },
       "Errors": {
         "GMOnly": "Apenas o Mestre pode abrir o Solicitador do Fatecast.",
-        "StartFailed": "Falha ao iniciar o teste: {error}"
+        "StartFailed": "Falha ao iniciar o teste: {error}",
+        "Unavailable": "Teste indisponível para: {names}. Eles não poderão rolar.",
+        "UntrainedBlocked": "Não treinados (perícia exige treinamento): {names}."
       }
     },
     "Chat": {
@@ -156,7 +160,8 @@
         "Completed": "Teste concluído",
         "WaitingHelpers": "Aguardando ajudantes",
         "Closed": "Teste encerrado",
-        "Superseded": "Substituído por um novo teste"
+        "Superseded": "Substituído por um novo teste",
+        "Ended": "Teste encerrado (o Mestre recarregou)"
       },
       "Role": {
         "Leader": "Líder",
@@ -169,7 +174,8 @@
         "RollFor": "Rolar pelo PJ",
         "Skip": "Pular",
         "Cancel": "Cancelar teste",
-        "Close": "Encerrar teste"
+        "Close": "Encerrar teste",
+        "AdvanceHelp": "Travar ajuda e avançar"
       },
       "Group": {
         "Individual": "Individual",
@@ -186,6 +192,10 @@
       "Errors": {
         "ActionFailed": "Ação do Fatecast falhou: {error}",
         "Rejected": "Fatecast: o mestre recusou a ação ({error})"
+      },
+      "Help": {
+        "Total": "Ajuda acumulada",
+        "Locked": "Travada"
       }
     },
     "Popup": {
@@ -249,9 +259,40 @@
         "CloseAll": "Fechar para todos"
       },
       "Errors": {
-        "RequestFailed": "Fatecast: não foi possível enviar a rolagem ao Mestre.",
-        "ActionFailed": "Fatecast: a ação do Mestre falhou."
+        "RequestFailed": "Fatecast: não foi possível enviar a rolagem ao Mestre ({error}).",
+        "ActionFailed": "Fatecast: a ação do Mestre falhou ({error})."
       }
+    },
+    "Errors": {
+      "Unknown": "Erro inesperado ({code}).",
+      "NotActiveGM": "Apenas o Mestre ativo pode executar esta ação.",
+      "NoActiveGM": "Nenhum Mestre ativo está conectado.",
+      "GMUnreachable": "O Mestre não respondeu a tempo. Tente novamente.",
+      "NotAuthorized": "Você não tem permissão para esta ação.",
+      "ActorNotFound": "Personagem não encontrado.",
+      "InvalidMode": "Modo de teste inválido ou ainda não suportado.",
+      "InvalidParticipants": "Participantes inválidos para este teste.",
+      "InvalidDC": "CD inválida.",
+      "InvalidCriterion": "Critério de grupo inválido.",
+      "DuplicateSession": "Este teste já foi iniciado.",
+      "InvalidAction": "Ação inválida.",
+      "InvalidAttempt": "Tentativa de rolagem inválida.",
+      "SessionNotFound": "Este teste não está mais ativo.",
+      "SessionClosed": "Este teste já foi encerrado.",
+      "SessionCancelled": "Este teste foi cancelado.",
+      "SessionResolved": "Este teste já foi concluído.",
+      "ParticipantNotFound": "Participante não encontrado neste teste.",
+      "ParticipantNotPending": "Este participante já rolou ou foi pulado.",
+      "WrongPhase": "Ação indisponível nesta fase do teste.",
+      "RollUnavailable": "Não foi possível rolar este teste.",
+      "TrainedOnlyBlocked": "Esta perícia exige treinamento; o personagem não é treinado.",
+      "SkillNotFound": "Perícia não encontrada na ficha.",
+      "OficioUnresolved": "Escolha um Ofício específico para este personagem.",
+      "AttributeNotFound": "Atributo não encontrado na ficha.",
+      "AlternateAttributeUnsupported": "Atributo alternativo não suportado para esta perícia.",
+      "InvalidModifier": "Modificador inválido.",
+      "CheckUndefined": "Nenhum teste definido.",
+      "InvalidRoll": "Rolagem inválida."
     }
   }
 }

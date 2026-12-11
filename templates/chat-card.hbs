@@ -57,8 +57,16 @@
   </div>
   {{/if}}
 
+  {{#if helpSummary}}
+  <div class="fc-card-help">
+    <span class="fc-help-total">{{localize "FATECAST.Chat.Help.Total"}}: <strong>{{helpSummary.total}}</strong></span>
+    {{#if helpSummary.frozen}}<span class="fc-badge fc-badge--help">{{localize "FATECAST.Chat.Help.Locked"}}</span>{{/if}}
+  </div>
+  {{/if}}
+
   <footer class="fc-card-footer">
     {{#if isActive}}
+    {{#if canAdvanceHelp}}<button type="button" class="fc-gm-only fc-btn fc-btn--ghost" data-fc-action="advanceHelp" hidden><i class="fa-solid fa-lock" inert></i> {{localize "FATECAST.Chat.Controls.AdvanceHelp"}}</button>{{/if}}
     <button type="button" class="fc-gm-only fc-btn fc-btn--danger" data-fc-action="cancel" hidden><i class="fa-solid fa-ban" inert></i> {{localize "FATECAST.Chat.Controls.Cancel"}}</button>
     {{else if isCancelled}}
     <span class="fc-banner fc-banner--cancelled">{{localize "FATECAST.Chat.Status.Cancelled"}}</span>

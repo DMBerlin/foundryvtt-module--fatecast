@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CHECK_MODES, GROUP_CRITERIA, NAT20_RULES, SESSION_PHASES, SOCKET_NAME } from "../scripts/constants.mjs";
 import {
+  SUPPORTED_MODES,
   SessionFreshnessGate,
   SessionManager,
+  TERMINAL_SESSION_LIMIT,
   isParticipantRollable,
   isSessionClosed,
   isSessionTerminal,
@@ -765,6 +767,37 @@ test("the real adapter formula reflects only the GM session parameters", async (
   assert.equal(participant.take10, false);
 });
 
+test("rolls use participant-level skill/attribute/oficio keys with session-level fallback", async () => {
+  const seen = new Map();
+  const manager = new SessionManager({
+    idGenerator: () => `perkeys${++counter}`,
+    rollEvaluator: async ({ participant, options }) => {
+      seen.set(participant.id, {
+        skillKey: options.skillKey,
+        attributeKey: options.attributeKey,
+        oficioKey: options.oficioKey,
+      });
+      return { total: 10, natural: 10 };
+    },
+  });
+  const s = manager.createSession({
+    mode: CHECK_MODES.GROUP,
+    skillKey: "perc",
+    attributeKey: "sab",
+    oficioKey: null,
+    participants: [
+      { ...p("a"), skillKey: "ofic", oficioKey: "ofi1", attributeKey: "int" },
+      { ...p("b"), skillKey: "", oficioKey: 7 },
+      p("c"),
+    ],
+  });
+  for (const id of ["a", "b", "c"]) await manager.submitRoll({ sessionId: s.sessionId, participantId: id });
+  assert.deepEqual(seen.get("a"), { skillKey: "ofic", attributeKey: "int", oficioKey: "ofi1" });
+  // Empty/non-string participant keys never override the session.
+  assert.deepEqual(seen.get("b"), { skillKey: "perc", attributeKey: "sab", oficioKey: null });
+  assert.deepEqual(seen.get("c"), { skillKey: "perc", attributeKey: "sab", oficioKey: null });
+});
+
 test("cancel blocks further rolls and close clears the active session", async () => {
   const { manager } = makeManager();
   const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
@@ -1186,4 +1219,138 @@ test("SessionFreshnessGate: memory stays bounded", () => {
   assert.equal(applyIfFresh(gate, snap("s1", 1, 0)), false);
   assert.equal(applyIfFresh(gate, snap("s10", 10, 1)), false);
   assert.equal(applyIfFresh(gate, snap("s11", 11, 0)), true);
+});
+
+// ---------- Adversarial hardening ----------
+
+test("SUPPORTED_MODES only offers implemented modes; Opposed and Extended are rejected", () => {
+  assert.deepEqual([...SUPPORTED_MODES], [CHECK_MODES.INDIVIDUAL, CHECK_MODES.GROUP, CHECK_MODES.HELP]);
+  assert.ok(Object.isFrozen(SUPPORTED_MODES));
+  const { manager } = makeManager();
+  for (const mode of [CHECK_MODES.OPPOSED, CHECK_MODES.EXTENDED]) {
+    assert.throws(() => manager.createSession({ mode, participants: [p("a")] }), { code: "INVALID_MODE" });
+  }
+});
+
+test("terminal sessions are pruned to the last TERMINAL_SESSION_LIMIT, never the active one", async () => {
+  const { manager } = makeManager();
+  const ids = [];
+  for (let i = 0; i < TERMINAL_SESSION_LIMIT + 5; i++) {
+    ids.push(manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] }).sessionId);
+  }
+  const active = manager.getActiveSession();
+  assert.equal(active.sessionId, ids.at(-1));
+  assert.equal(manager.listSessions().length, TERMINAL_SESSION_LIMIT + 1);
+  // 29 superseded sessions: the oldest 4 went first; the most recent terminal ones remain.
+  assert.equal(manager.getSession(ids[0]), null);
+  assert.equal(manager.getSession(ids[3]), null);
+  assert.ok(manager.getSession(ids[4]));
+  // Closing the active session keeps the limit on terminal sessions.
+  await manager.gmAction({ sessionId: active.sessionId, action: "close" });
+  assert.equal(manager.listSessions().length, TERMINAL_SESSION_LIMIT);
+  assert.ok(manager.getSession(active.sessionId));
+});
+
+test("help mode: a resistance helper keeps auto-crit on a natural 20 under highlight-only", async () => {
+  const { manager } = makeManager(
+    {
+      h1: { natural: 20, modifier: -12, isResistance: true }, // total 8, below CD 10
+      h2: { natural: 20, modifier: -12 }, // a skill under highlight-only: no automatic help
+      lead: { natural: 10, modifier: 0, isResistance: true },
+    },
+    { nat20Rule: NAT20_RULES.HIGHLIGHT_ONLY },
+  );
+  const s = manager.createSession({
+    mode: CHECK_MODES.HELP,
+    dc: 15,
+    participants: [p("lead", "leader"), p("h1", "helper")],
+  });
+  const h1 = (await manager.submitRoll({ sessionId: s.sessionId, participantId: "h1" })).participant;
+  assert.equal(h1.helpBonus, 1);
+  assert.equal(h1.success, true);
+  assert.equal(s.helpBonusTotal, 1);
+
+  const other = manager.createSession({
+    mode: CHECK_MODES.HELP,
+    dc: 15,
+    participants: [p("lead", "leader"), p("h2", "helper")],
+  });
+  const h2 = (await manager.submitRoll({ sessionId: other.sessionId, participantId: "h2" })).participant;
+  assert.equal(h2.helpBonus, 0);
+  assert.equal(h2.success, false);
+});
+
+test("trained-only: the GM checkbox or a GM rollFor overrides, a player request never does", async () => {
+  const { manager, calls } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a"), p("b"), p("c")] });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "a", options: { allowUntrainedOverride: true } });
+  await manager.gmAction({
+    sessionId: s.sessionId,
+    action: "rollFor",
+    participantId: "b",
+    isGM: true,
+    options: { allowUntrainedOverride: true },
+  });
+  assert.equal(calls[0].options.allowUntrainedOverride, false);
+  assert.equal(calls[1].options.allowUntrainedOverride, true);
+
+  const allowed = manager.createSession({
+    mode: CHECK_MODES.INDIVIDUAL,
+    allowUntrainedOverride: true,
+    participants: [p("a")],
+  });
+  await manager.submitRoll({ sessionId: allowed.sessionId, participantId: "a" });
+  assert.equal(calls.at(-1).options.allowUntrainedOverride, true);
+  assert.equal(manager.projectFor(allowed, { isGM: true }).allowUntrainedOverride, true);
+});
+
+test("participants keep trainedOnlyBlocked and checkError so the GM is warned before anyone rolls", () => {
+  const { manager } = makeManager();
+  const s = manager.createSession({
+    mode: CHECK_MODES.INDIVIDUAL,
+    participants: [
+      { ...p("a"), trainedOnlyBlocked: true },
+      { ...p("b"), checkError: "OFICIO_UNRESOLVED" },
+      p("c"),
+    ],
+  });
+  const view = manager.projectFor(s, { isGM: true });
+  assert.deepEqual(
+    view.participants.map((x) => [x.id, x.trainedOnlyBlocked, x.checkError]),
+    [
+      ["a", true, null],
+      ["b", false, "OFICIO_UNRESOLVED"],
+      ["c", false, null],
+    ],
+  );
+});
+
+test("transport: GM queries time out and failures resolve as coded responses", async () => {
+  const transport = await import("../scripts/socket.mjs");
+  const saved = globalThis.game;
+  const calls = [];
+  const player = { id: "player", isGM: false };
+  const gm = {
+    id: "gm",
+    isGM: true,
+    query: async (name, payload, options) => {
+      calls.push(options);
+      if (payload.participantId === "dropped") throw new Error("Query timed out");
+      return { ok: false, error: "SESSION_NOT_FOUND" };
+    },
+  };
+  globalThis.game = { user: player, users: { activeGM: gm }, settings: { get: () => undefined } };
+  try {
+    assert.equal(transport.QUERY_TIMEOUT_MS, 10000);
+    const rejected = await transport.requestRoll({ sessionId: "s", participantId: "a" });
+    assert.deepEqual(calls[0], { timeout: 10000 });
+    assert.equal(rejected.error, "SESSION_NOT_FOUND");
+    const dropped = await transport.requestRoll({ sessionId: "s", participantId: "dropped" });
+    assert.deepEqual([dropped.ok, dropped.error], [false, "GM_UNREACHABLE"]);
+    globalThis.game.users.activeGM = null;
+    const none = await transport.gmAction({ sessionId: "s", action: "skip" });
+    assert.deepEqual([none.ok, none.error], [false, "NO_ACTIVE_GM"]);
+  } finally {
+    globalThis.game = saved;
+  }
 });

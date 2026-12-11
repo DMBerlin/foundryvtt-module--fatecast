@@ -27,6 +27,12 @@ const KNOWN_OFICIO_KEYS = Object.freeze(
 );
 const OFICIO_KEY_PATTERN = /^ofi(?!c$)\w+$/;
 
+// Attribute-check bonus categories read by tormenta20 1.6.7 `rollAtributo`.
+const PHYSICAL_ATTRIBUTES = Object.freeze(new Set(["for", "des", "con"]));
+const MENTAL_ATTRIBUTES = Object.freeze(new Set(["int", "sab", "car"]));
+const DICE_TERM_PATTERN = /\d*d\d+/i;
+const SAFE_DICE_FORMULA = /^[\d\s+\-*/().dkhl]+$/i;
+
 function toFiniteInt(value) {
   const n = Number(value);
   return Number.isFinite(n) ? Math.trunc(n) : 0;
@@ -106,18 +112,29 @@ export async function resolveActor(uuidOrDoc) {
   return isActorLike(doc) ? doc : null;
 }
 
-function isConcreteOficioEntry(key, entry) {
+/** `CONFIG.T20.oficios` is a `Set` in tormenta20 1.6.7; arrays and plain objects are accepted too. */
+export function isConfigOficio(key) {
+  const oficios = t20Config()?.oficios;
+  if (typeof key !== "string" || !key || !oficios) return false;
+  if (typeof oficios.has === "function") return Boolean(oficios.has(key));
+  if (Array.isArray(oficios)) return oficios.includes(key);
+  return typeof oficios === "object" && Object.hasOwn(oficios, key);
+}
+
+function isCraftKey(key, label = "") {
   if (typeof key !== "string" || !key || key === OFICIO_GENERIC_KEY) return false;
-  if (!entry || typeof entry !== "object") return false;
-  const configOficios = t20Config()?.oficios;
-  const label = typeof entry.label === "string" ? entry.label : "";
   return (
     KNOWN_OFICIO_KEYS.has(key) ||
     OFICIO_KEY_PATTERN.test(key) ||
-    entry.oficio === true ||
-    OFICIO_LABEL_PATTERN.test(label) ||
-    Boolean(configOficios && typeof configOficios === "object" && Object.hasOwn(configOficios, key))
+    isConfigOficio(key) ||
+    (typeof label === "string" && OFICIO_LABEL_PATTERN.test(label))
   );
+}
+
+function isConcreteOficioEntry(key, entry) {
+  if (typeof key !== "string" || !key || key === OFICIO_GENERIC_KEY) return false;
+  if (!entry || typeof entry !== "object") return false;
+  return entry.oficio === true || isCraftKey(key, typeof entry.label === "string" ? entry.label : "");
 }
 
 function ownPericias(actor) {
@@ -187,6 +204,139 @@ function requireAttribute(actor, attributeKey) {
   return atributos[attributeKey];
 }
 
+function getPath(obj, path) {
+  return path.split(".").reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), obj);
+}
+
+/** Roll data for `@` references; minimal actors without `getRollData` expose system data and attribute values. */
+function actorRollData(actor) {
+  if (typeof actor?.getRollData === "function") {
+    try {
+      const data = actor.getRollData();
+      if (data && typeof data === "object") return data;
+    } catch (err) {
+      globalThis.console?.warn?.("Fatecast adapter: getRollData failed", err);
+    }
+  }
+  const system = actor?.system && typeof actor.system === "object" ? actor.system : {};
+  const data = { ...system };
+  for (const [key, attr] of Object.entries(system.atributos ?? {})) {
+    if (!(key in data) && typeof attr?.value === "number") data[key] = attr.value;
+  }
+  return data;
+}
+
+/** Evaluates a deterministic arithmetic expression (+ - * / and parentheses); null otherwise. */
+export function evaluateArithmetic(expression) {
+  const src = String(expression ?? "").replace(/\s+/g, "");
+  if (!src || !/^[\d.+\-*/()]+$/.test(src)) return null;
+  let i = 0;
+  const fail = () => {
+    throw new SyntaxError(src);
+  };
+  const parseFactor = () => {
+    const ch = src[i];
+    if (ch === "+" || ch === "-") {
+      i += 1;
+      const v = parseFactor();
+      return ch === "-" ? -v : v;
+    }
+    if (ch === "(") {
+      i += 1;
+      const v = parseExpr();
+      if (src[i] !== ")") fail();
+      i += 1;
+      return v;
+    }
+    const match = /^\d+(?:\.\d+)?/.exec(src.slice(i));
+    if (!match) fail();
+    i += match[0].length;
+    return Number(match[0]);
+  };
+  const parseTerm = () => {
+    let v = parseFactor();
+    while (src[i] === "*" || src[i] === "/") {
+      const op = src[i++];
+      const r = parseFactor();
+      v = op === "*" ? v * r : v / r;
+    }
+    return v;
+  };
+  const parseExpr = () => {
+    let v = parseTerm();
+    while (src[i] === "+" || src[i] === "-") {
+      const op = src[i++];
+      const r = parseTerm();
+      v = op === "+" ? v + r : v - r;
+    }
+    return v;
+  };
+  try {
+    const value = parseExpr();
+    return i === src.length && Number.isFinite(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Folds tormenta20 bonus parts (numbers, `@path` formulas or arrays of them) into a static
+ * value; parts that still roll dice after resolving roll data are kept as formula terms.
+ */
+function collectBonusParts(value, rollData, out) {
+  if (value === null || value === undefined || value === "") return out;
+  if (Array.isArray(value)) {
+    for (const part of value) collectBonusParts(part, rollData, out);
+    return out;
+  }
+  if (typeof value === "number") {
+    if (Number.isFinite(value)) out.value += value;
+    return out;
+  }
+  if (typeof value !== "string") return out;
+  const formula = value
+    .replace(/@([A-Za-z_][\w.]*)/g, (_m, path) => {
+      const resolved = getPath(rollData, path);
+      if (typeof resolved === "number" && Number.isFinite(resolved)) return `(${resolved})`;
+      if (typeof resolved === "string" && resolved.trim()) return `(${resolved.trim()})`;
+      return "0";
+    })
+    .trim();
+  const numeric = evaluateArithmetic(formula);
+  if (numeric !== null) out.value += numeric;
+  else if (DICE_TERM_PATTERN.test(formula) && SAFE_DICE_FORMULA.test(formula)) out.extraParts.push(formula);
+  return out;
+}
+
+/** Category aliases tormenta20 1.6.7 `getRollData()` exposes for `modificadores.atributos.*`. */
+const ATTRIBUTE_BONUS_ALIASES = Object.freeze([
+  { alias: "atributo", source: "geral", applies: () => true },
+  { alias: "fisicos", source: "fisicos", applies: (key) => PHYSICAL_ATTRIBUTES.has(key) },
+  { alias: "mentais", source: "mentais", applies: (key) => MENTAL_ATTRIBUTES.has(key) },
+]);
+
+/**
+ * Attribute-check bonuses exactly as tormenta20 1.6.7 `rollAtributo` applies them:
+ * `@atributo` always, `@fisicos` for for/des/con, `@mentais` for int/sab/car, plus `bonuses[key]`.
+ * Each alias resolves through `getRollData()` when it defines it, otherwise falls back to the
+ * matching `bonuses.geral|fisicos|mentais` entry — never both, so nothing is counted twice.
+ * Numeric parts are summed before truncating.
+ */
+export function getAttributeCheckBonus(actor, attributeKey) {
+  const out = { value: 0, extraParts: [] };
+  const raw = actor?.system?.modificadores?.atributos;
+  const bonuses = raw && typeof raw === "object" ? raw : {};
+  const rollData = actorRollData(actor);
+  for (const { alias, source, applies } of ATTRIBUTE_BONUS_ALIASES) {
+    if (!applies(attributeKey)) continue;
+    const fromRollData = rollData && Object.hasOwn(rollData, alias) ? rollData[alias] : undefined;
+    collectBonusParts(fromRollData ?? bonuses[source], rollData, out);
+  }
+  if (Object.hasOwn(bonuses, attributeKey)) collectBonusParts(bonuses[attributeKey], rollData, out);
+  out.value = Math.trunc(out.value) || 0;
+  return out;
+}
+
 function requireFiniteModifier(value, label) {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw codedError("INVALID_MODIFIER", `Fatecast adapter: "${label}" has a non-finite modifier (${value})`);
@@ -223,21 +373,24 @@ export function prepareActorCheck(actor, { skillKey = null, attributeKey = null,
       trainedOnlyBlocked: isTrainedOnlyBlocked(skillData),
       isResistance: isResistanceSkill(resolvedSkillKey, getT20Resistances()),
       label: skillData.label ?? resolvedSkillKey,
+      extraParts: [],
       skillData,
     };
   }
 
   if (attributeKey) {
     const attribute = requireAttribute(actor, attributeKey);
+    const bonus = getAttributeCheckBonus(actor, attributeKey);
     return {
       skillKey: null,
       attributeKey,
-      baseModifier: requireFiniteModifier(attribute.value, attributeKey),
+      baseModifier: requireFiniteModifier(attribute.value, attributeKey) + bonus.value,
       trainedOnly: false,
       trained: true,
       trainedOnlyBlocked: false,
       isResistance: false,
       label: attributeKey,
+      extraParts: bonus.extraParts,
       skillData: null,
     };
   }
@@ -254,6 +407,14 @@ function appendTerm(formula, value) {
   return value > 0 ? `${formula} + ${value}` : `${formula} - ${Math.abs(value)}`;
 }
 
+// Extra parts are additive sums, so appending them keeps their value (`a + (-1d4 + 1)` == `a - 1d4 + 1`).
+function appendFormulaPart(formula, part) {
+  const text = typeof part === "string" ? part.trim() : "";
+  if (!text || !SAFE_DICE_FORMULA.test(text)) return formula;
+  if (text.startsWith("-") || text.startsWith("+")) return `${formula} ${text[0]} ${text.slice(1).trim()}`;
+  return `${formula} + ${text}`;
+}
+
 /** Builds a clean Foundry Roll formula string, e.g. "1d20 + 8 + 2" or "2d20kh - 1". */
 export function buildCheckFormula({
   baseModifier = 0,
@@ -261,10 +422,12 @@ export function buildCheckFormula({
   helpBonusApplied = 0,
   rollMode = ROLL_MODES.NORMAL,
   take10 = false,
+  extraParts = [],
 } = {}) {
   const base = take10 === true ? "10" : D20_TERMS[safeRollMode(rollMode)];
   let formula = base;
   formula = appendTerm(formula, toFiniteInt(baseModifier));
+  for (const part of Array.isArray(extraParts) ? extraParts : []) formula = appendFormulaPart(formula, part);
   formula = appendTerm(formula, clampSituationalBonus(situationalBonus));
   formula = appendTerm(formula, toFiniteInt(helpBonusApplied));
   return formula;
@@ -307,10 +470,12 @@ export async function evaluateActorRoll(actor, options = {}) {
     helpBonusApplied: safeHelpBonus,
     rollMode: safeMode,
     take10,
+    extraParts: prepared.extraParts,
   });
 
   const roll = new RollClass(formula);
-  await roll.evaluate();
+  // Never wait on manual dice resolvers: the GM session queue is serialized behind this roll.
+  await roll.evaluate({ allowInteractive: false });
   const total = Number(roll.total);
   if (!Number.isFinite(total)) {
     throw codedError("INVALID_ROLL", `Fatecast adapter: roll "${formula}" produced a non-finite total`);
@@ -354,8 +519,21 @@ export function listSkillChoices() {
       label: localizeText(def?.label ?? key),
       defaultAttribute: def?.atributo ?? null,
       isResistance: resistanceKeys.has(key),
+      isCraft: def?.oficio === true || isCraftKey(key, typeof def?.label === "string" ? def.label : ""),
+      st: Boolean(def?.st ?? def?.trainedOnly),
     }))
     .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+}
+
+/**
+ * Maps a generic `ofic` + `oficioKey` prefill onto the concrete craft choice the Requester lists
+ * (it never lists `ofic` itself). Anything else is returned unchanged.
+ */
+export function resolveCraftPrefill(skillKey, oficioKey, choices = null) {
+  if (skillKey !== OFICIO_GENERIC_KEY || typeof oficioKey !== "string" || !oficioKey) return { skillKey, oficioKey };
+  const list = Array.isArray(choices) ? choices : listSkillChoices();
+  const match = list.find((choice) => choice?.key === oficioKey && choice.isCraft);
+  return match ? { skillKey: match.key, oficioKey: null } : { skillKey, oficioKey };
 }
 
 export function listAttributeChoices() {
@@ -374,7 +552,10 @@ export function getSelectableTargets() {
   const seenIds = new Set();
 
   const controlled = canvas?.tokens?.controlled ?? [];
-  const controlledActorIds = new Set(controlled.map((t) => t.actor?.id).filter(Boolean));
+  // Only linked tokens stand for their world Actor; a synthetic token never selects its base Actor.
+  const controlledActorIds = new Set(
+    controlled.filter((t) => t.document?.actorLink).map((t) => t.actor?.id).filter(Boolean),
+  );
 
   const getOwners = (actor) => {
     if (!actor || !game?.users) return [];
@@ -437,18 +618,23 @@ export function getSelectableTargets() {
   return results;
 }
 
-export async function previewParticipantModifier(target, { checkType = "skill", skillKey = null, attributeKey = null } = {}) {
+export async function previewParticipantModifier(
+  target,
+  { checkType = "skill", skillKey = null, attributeKey = null, oficioKey = null } = {},
+) {
   const actor = await resolveActor(target?.tokenUuid || target?.actorUuid || target?.id);
-  if (!actor) return null;
+  if (!actor) throw codedError("ACTOR_NOT_FOUND", `Fatecast adapter: actor not found for "${target?.name ?? "?"}"`);
   const effectiveSkill = checkType === "attribute" ? null : skillKey;
   const prepared = prepareActorCheck(actor, {
     skillKey: effectiveSkill,
     attributeKey: attributeKey || null,
+    oficioKey: effectiveSkill ? oficioKey : null,
   });
   return {
     total: prepared.baseModifier,
     attributeKey: prepared.attributeKey,
-    untrainedBlocked: prepared.untrainedBlocked,
+    trainedOnlyBlocked: prepared.trainedOnlyBlocked,
+    extraParts: [...prepared.extraParts],
     label: prepared.label,
   };
 }
