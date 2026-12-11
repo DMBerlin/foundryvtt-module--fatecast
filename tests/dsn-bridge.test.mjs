@@ -4,6 +4,7 @@ import {
   animateRoll3D,
   canConfineToStage,
   computeConfinedBoundaries,
+  computeConfinedScale,
   releaseDsnConfinement,
   updateDsnConfinement,
 } from "../scripts/dice/dsn-bridge.mjs";
@@ -79,7 +80,7 @@ function setup({ canvas = makeCanvas(), popupZ = "100", show = async () => true,
       calls.resizePlayArea += 1;
       resizePlayArea?.();
     },
-    box: box ? { updateBoundaries: (bounds) => calls.updateBoundaries.push(bounds) } : {},
+    box: typeof box === "function" ? box(calls) : box ? { updateBoundaries: (bounds) => calls.updateBoundaries.push(bounds) } : {},
   };
   const body = { computedZIndex: "auto", style: {}, parentElement: null };
   const popup = { computedZIndex: popupZ, style: {}, parentElement: body };
@@ -507,6 +508,52 @@ test("a DSN auto-mode z-index write inside showForRoll is re-lifted during playb
   assert.deepEqual(zOf(env.canvas), { value: "0", priority: "" });
 });
 
+/** Minimal Foundry `Hooks` registry. */
+function installHooks() {
+  const registry = new Map();
+  let seq = 0;
+  globalThis.Hooks = {
+    on(name, fn) {
+      const id = ++seq;
+      registry.set(id, { name, fn });
+      return id;
+    },
+    off(name, idOrFn) {
+      for (const [id, entry] of registry) if (entry.name === name && (id === idOrFn || entry.fn === idOrFn)) registry.delete(id);
+    },
+    callAll(name, ...args) {
+      for (const entry of [...registry.values()]) if (entry.name === name) entry.fn(...args);
+    },
+    count: (name) => [...registry.values()].filter((entry) => entry.name === name).length,
+  };
+  return globalThis.Hooks;
+}
+
+test("a queued DSN batch starting later re-lifts the canvas via diceSoNiceRollStart", async (t) => {
+  const hooks = installHooks();
+  t.after(() => delete globalThis.Hooks);
+  const pending = pendingShows();
+  const env = setup({ canvas: makeCanvas({ zIndex: "0" }), popupZ: "1500", show: pending.show });
+  const roll = animateRoll3D(ROLL, { stageElement: stage(env.popup) });
+  await tick();
+  assert.equal(hooks.count("diceSoNiceRollStart"), 1);
+
+  // DSN's deferred _beforeShow overwrites the lift when the queued batch starts.
+  env.canvas.style.zIndex = "1000";
+  hooks.callAll("diceSoNiceRollStart", "msg", {});
+  assert.deepEqual(zOf(env.canvas), { value: "1510", priority: "important" });
+  env.canvas.style.zIndex = "1000";
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(zOf(env.canvas), { value: "1510", priority: "important" });
+
+  pending.queue[0].resolve(true);
+  await roll;
+  assert.equal(hooks.count("diceSoNiceRollStart"), 0);
+  assert.deepEqual(zOf(env.canvas), { value: "0", priority: "" });
+  hooks.callAll("diceSoNiceRollStart", "msg", {});
+  assert.deepEqual(zOf(env.canvas), { value: "0", priority: "" });
+});
+
 test("a throwing canvas style access does not leak a lease", async (t) => {
   t.mock.method(console, "warn", () => {});
   const canvas = makeCanvas();
@@ -544,4 +591,177 @@ test("a replaced box's lease ending first never re-applies bounds to the stale b
   pending.queue[0].resolve(true);
   await a;
   assert.equal(env.calls.resizePlayArea, 2);
+});
+
+/* ---------- proportional scale ---------- */
+
+test("computeConfinedScale shrinks the user's effective scale by the diagonal ratio", () => {
+  const half = { width: 1000, height: 1000, margin: { top: 250, right: 250, bottom: 250, left: 250 } };
+  assert.equal(computeConfinedScale(half), 38);
+  assert.equal(computeConfinedScale(half, { scale: 20, autoscale: true }), 38);
+  assert.equal(computeConfinedScale(half, { scale: Number.NaN, autoscale: false }), 38);
+  assert.equal(computeConfinedScale(half, { scale: 80, autoscale: false }), 40);
+  assert.equal(computeConfinedScale(half, { scale: 500, autoscale: false }), 48);
+  assert.equal(computeConfinedScale(half, { scale: -5, autoscale: false }), 22);
+  assert.equal(computeConfinedScale(computeConfinedBoundaries(STAGE, CANVAS)), 22);
+  assert.equal(computeConfinedScale({ width: 1000, height: 1000, margin: { top: 0, right: 0, bottom: 0, left: 0 } }), 48);
+});
+
+test("computeConfinedScale rejects empty or invalid areas", () => {
+  assert.equal(computeConfinedScale(null), null);
+  assert.equal(computeConfinedScale({ width: 0, height: 0, margin: { top: 0, right: 0, bottom: 0, left: 0 } }), null);
+  assert.equal(computeConfinedScale({ width: 500, height: 500, margin: { top: 0, right: 300, bottom: 500, left: 300 } }), null);
+  assert.equal(computeConfinedScale({ width: Number.NaN, height: 500, margin: { top: 0, right: 0, bottom: 0, left: 0 } }), null);
+  assert.equal(computeConfinedScale({ width: 500, height: 500, margin: { top: 0, right: 250, bottom: 0, left: 250 } }), null);
+  assert.equal(computeConfinedScale({ width: 0, height: 500, margin: { top: 100, right: 0, bottom: 100, left: 0 } }), null);
+  assert.equal(computeConfinedScale({ width: 500, height: 500, margin: { top: Number.NaN, right: 0, bottom: 0, left: 0 } }), null);
+});
+
+/**
+ * DSN v6.4.6-like box: `updateScale` rewrites the live `diceScene.config` (and its own factory),
+ * while `box.config` keeps the construction-time values.
+ */
+function scalableBox({ scale = 75, autoscale = true, config, staleConfig, order = [], updateScale } = {}) {
+  return (calls) => {
+    calls.updateScale = [];
+    const live = config === undefined ? { scale, autoscale } : config;
+    const box = {
+      config: staleConfig === undefined ? (live ? { ...live } : live) : staleConfig,
+      diceScene: { config: live },
+      updateBoundaries: (bounds) => {
+        order.push("bounds");
+        calls.updateBoundaries.push(bounds);
+      },
+      updateScale(...args) {
+        order.push(`scale:${args.join(",")}`);
+        calls.updateScale.push(args);
+        updateScale?.(...args);
+        if (box.diceScene.config) [box.diceScene.config.scale, box.diceScene.config.autoscale] = args;
+      },
+    };
+    return box;
+  };
+}
+
+const BIG = { left: 100, top: 100, width: 600, height: 400 };
+const SMALL = { left: 1100, top: 500, width: 300, height: 220 };
+
+test("animateRoll3D applies the confined scale after the boundaries and restores it before DSN's play area", async () => {
+  const order = [];
+  let during = null;
+  const env = setup({
+    box: scalableBox({ scale: 100, autoscale: false, order }),
+    resizePlayArea: () => order.push("resize"),
+    show: async () => {
+      during = { ...globalThis.game.dice3d.box.diceScene.config };
+      return true;
+    },
+  });
+  const res = await animateRoll3D(ROLL, { stageElement: stage(env.popup, BIG) });
+  assert.equal(res.played, true);
+  const expected = computeConfinedScale(computeConfinedBoundaries(BIG, CANVAS), { scale: 100, autoscale: false });
+  assert.equal(expected, 39);
+  assert.deepEqual(order, ["bounds", "scale:39,false", "scale:100,false", "resize"]);
+  assert.deepEqual(during, { scale: 39, autoscale: false });
+  assert.deepEqual(env.dice3d.box.diceScene.config, { scale: 100, autoscale: false });
+});
+
+test("the scale snapshot reads DSN's live diceScene.config, not the stale construction config", async () => {
+  const env = setup({ box: scalableBox({ scale: 100, autoscale: false, staleConfig: { scale: 20, autoscale: true } }) });
+  await animateRoll3D(ROLL, { stageElement: stage(env.popup, BIG) });
+  assert.deepEqual(env.calls.updateScale, [[39, false], [100, false]]);
+  assert.deepEqual(env.dice3d.box.diceScene.config, { scale: 100, autoscale: false });
+  assert.deepEqual(env.dice3d.box.config, { scale: 20, autoscale: true });
+});
+
+test("a DSN scale the user changes mid-lease is kept on release", async () => {
+  const pending = pendingShows();
+  const env = setup({ box: scalableBox({ scale: 100, autoscale: false }), show: pending.show });
+  const roll = animateRoll3D(ROLL, { stageElement: stage(env.popup, BIG) });
+  await tick();
+  env.dice3d.box.diceScene.config = { scale: 60, autoscale: false };
+  pending.queue[0].resolve(true);
+  await roll;
+  assert.deepEqual(env.calls.updateScale, [[39, false]]);
+  assert.deepEqual(env.dice3d.box.diceScene.config, { scale: 60, autoscale: false });
+  assert.equal(env.calls.resizePlayArea, 1);
+});
+
+test("the original scale is restored after a timeout and after a rejected showForRoll", async () => {
+  const hung = setup({ box: scalableBox(), show: () => new Promise(() => {}) });
+  assert.equal((await animateRoll3D(ROLL, { stageElement: stage(hung.popup), timeoutMs: 5 })).timedOut, true);
+  assert.deepEqual(hung.calls.updateScale, [[22, false], [75, true]]);
+  assert.equal(hung.calls.resizePlayArea, 1);
+
+  const failing = setup({ box: scalableBox(), show: async () => {
+    throw new Error("boom");
+  } });
+  assert.match((await animateRoll3D(ROLL, { stageElement: stage(failing.popup) })).reason, /boom/);
+  assert.deepEqual(failing.calls.updateScale, [[22, false], [75, true]]);
+  assert.deepEqual(failing.dice3d.box.diceScene.config, { scale: 75, autoscale: true });
+});
+
+test("a box without stored scale settings is restored to DSN's autoscale default", async () => {
+  const env = setup({ box: scalableBox({ config: null }) });
+  await animateRoll3D(ROLL, { stageElement: stage(env.popup) });
+  assert.deepEqual(env.calls.updateScale, [[22, false], [75, true]]);
+});
+
+test("a throwing updateScale is logged and never breaks the roll or its cleanup", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const env = setup({ box: scalableBox({ updateScale: () => {
+    throw new Error("scale");
+  } }) });
+  const res = await animateRoll3D(ROLL, { stageElement: stage(env.popup), requireConfinement: true });
+  assert.deepEqual(res, { played: true, timedOut: false, confined: true });
+  assert.equal(env.calls.updateScale.length, 2);
+  assert.equal(warn.mock.callCount(), 2);
+  assert.equal(env.calls.resizePlayArea, 1);
+  assert.equal(releaseDsnConfinement(), false);
+});
+
+test("overlapping leases keep the first snapshot and re-apply the remaining lease's scale", async () => {
+  const pending = pendingShows();
+  const env = setup({ box: scalableBox({ scale: 100, autoscale: false }), show: pending.show });
+  const a = animateRoll3D(ROLL, { stageElement: stage(env.popup, BIG), owner: "A" });
+  const b = animateRoll3D(ROLL, { stageElement: stage(env.popup, SMALL), owner: "B" });
+  await tick();
+  assert.deepEqual(env.calls.updateScale, [[39, false], [22, false]]);
+
+  pending.queue[1].resolve(true);
+  await b;
+  assert.deepEqual(env.calls.updateScale.at(-1), [39, false]);
+  assert.equal(env.calls.resizePlayArea, 0);
+
+  pending.queue[0].resolve(true);
+  await a;
+  assert.deepEqual(env.calls.updateScale.at(-1), [100, false]);
+  assert.deepEqual(env.dice3d.box.diceScene.config, { scale: 100, autoscale: false });
+  assert.equal(env.calls.resizePlayArea, 1);
+});
+
+test("updateDsnConfinement recomputes the scale and hands a replaced box back its own scale", async () => {
+  const pending = pendingShows();
+  const env = setup({ box: scalableBox({ scale: 100, autoscale: false }), show: pending.show });
+  const oldBox = env.dice3d.box;
+  const stageEl = stage(env.popup, SMALL);
+  const roll = animateRoll3D(ROLL, { stageElement: stageEl, popupElement: env.popup, owner: "A" });
+  await tick();
+  assert.deepEqual(env.calls.updateScale, [[22, false]]);
+
+  stageEl.rect = BIG;
+  assert.equal(updateDsnConfinement("A", stageEl, env.popup), true);
+  assert.deepEqual(env.calls.updateScale.at(-1), [39, false]);
+
+  const fresh = { updateBoundaries: [] };
+  env.dice3d.box = scalableBox({ scale: 50, autoscale: false })(fresh);
+  assert.equal(updateDsnConfinement("A", stageEl, env.popup), true);
+  assert.deepEqual(env.calls.updateScale.at(-1), [100, false]);
+  assert.deepEqual(oldBox.diceScene.config, { scale: 100, autoscale: false });
+  assert.deepEqual(fresh.updateScale, [[22, false]]);
+
+  pending.queue[0].resolve(true);
+  await roll;
+  assert.deepEqual(fresh.updateScale.at(-1), [50, false]);
+  assert.equal(env.calls.resizePlayArea, 1);
 });

@@ -419,7 +419,7 @@
   display: grid;
   place-items: center;
   width: 100%;
-  min-height: 220px;
+  min-height: 240px;
   border-radius: 18px;
   background:
     radial-gradient(ellipse at 50% 55%, color-mix(in srgb, var(--fc-accent) 14%, transparent) 0%, transparent 62%),
@@ -445,6 +445,61 @@
 .fatecast-popup [data-fc-dsn-stage].is-dsn-rolling .fc-hero__die {
   opacity: 0;
   pointer-events: none;
+}
+
+/* Live 3D Dice So Nice! d20 idling on the altar while the hero roll is pending; the drawn die waits underneath as fallback. */
+.fatecast-popup .fc-hero__altar.has-dsn-preview .fc-hero__die {
+  opacity: 0;
+  pointer-events: none;
+  /* Hidden after the fade so the invisible die is never focusable; it reappears at once on fallback. */
+  visibility: hidden;
+  transition: opacity 0.35s ease, visibility 0s linear 0.35s;
+}
+
+.fatecast-popup .fc-hero__dsn-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.fatecast-popup .fc-hero__altar:not(.has-dsn-preview) .fc-hero__dsn-preview {
+  visibility: hidden;
+}
+
+.fatecast-popup .fc-hero__dsn-preview-host {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  outline: none;
+  transition: filter 0.25s ease, transform 0.25s var(--fc-step-ease);
+}
+
+.fatecast-popup .fc-hero__dsn-preview-host[hidden] {
+  display: none;
+}
+
+.fatecast-popup .fc-hero__dsn-preview-host canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.fatecast-popup .fc-hero__dsn-preview-host.is-interactive {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.fatecast-popup .fc-hero__dsn-preview-host.is-interactive.is-hovered {
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--fc-accent) 55%, transparent));
+}
+
+.fatecast-popup .fc-hero__dsn-preview-host.is-interactive:focus-visible {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fc-accent) 70%, transparent);
 }
 
 .fatecast-popup .fc-hero__aura {

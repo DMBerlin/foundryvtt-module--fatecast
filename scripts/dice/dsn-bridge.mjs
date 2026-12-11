@@ -38,7 +38,12 @@ const LOG_PREFIX = `${MODULE_ID} | Dice So Nice! confinement`;
 const leases = [];
 /** Original inline z-index of every canvas we lifted, restored when its last lease releases. */
 const canvasZState = new Map();
+/** Original DSN scale settings of every box we rescaled, restored when its last lease releases. */
+const boxScaleState = new Map();
 let leaseSeq = 0;
+/** Foundry hook id of the `diceSoNiceRollStart` re-lift listener, registered while leases exist. */
+let rollStartHookId = null;
+const ROLL_START_HOOK = "diceSoNiceRollStart";
 
 function finiteRect(rect) {
   if (!rect) return null;
@@ -91,6 +96,35 @@ export function computeConfinedBoundaries(stageRect, canvasRect, minSize = DEFAU
       left,
     },
   };
+}
+
+/** DSN's `updateScale` maps a 0–100 user scale onto its autoscale reference at 75 (75 ≡ autoscale). */
+const DSN_AUTOSCALE_EQUIVALENT = 75;
+const MIN_CONFINED_SCALE = 22;
+const MAX_CONFINED_SCALE = 48;
+
+/**
+ * Pure: DSN user scale (0–100, for `updateScale(scale, false)`) that keeps the dice proportional
+ * to a confined play area. DSN derives its scale from the full canvas diagonal, not from the
+ * confined area, so the user's effective scale is shrunk by the confined/canvas diagonal ratio
+ * and clamped to 22–48. Returns `null` for an empty or invalid area.
+ * @param {{width: number, height: number, margin: {top: number, right: number, bottom: number, left: number}}} bounds
+ * @param {{scale?: number, autoscale?: boolean} | null} [config] the user's DSN scale settings
+ * @returns {number | null}
+ */
+export function computeConfinedScale(bounds, config = null) {
+  if (!bounds) return null;
+  const margin = bounds.margin ?? {};
+  const confinedWidth = bounds.width - (margin.left ?? 0) - (margin.right ?? 0);
+  const confinedHeight = bounds.height - (margin.top ?? 0) - (margin.bottom ?? 0);
+  const positive = (value) => Number.isFinite(value) && value > 0;
+  if (![bounds.width, bounds.height, confinedWidth, confinedHeight].every(positive)) return null;
+  const ratio = Math.hypot(confinedWidth, confinedHeight) / Math.hypot(bounds.width, bounds.height);
+  const effectiveScale =
+    config?.autoscale === false && Number.isFinite(config?.scale)
+      ? Math.min(100, Math.max(0, config.scale))
+      : DSN_AUTOSCALE_EQUIVALENT;
+  return Math.min(MAX_CONFINED_SCALE, Math.max(MIN_CONFINED_SCALE, Math.round(effectiveScale * ratio)));
 }
 
 function viewportRect() {
@@ -214,19 +248,120 @@ function syncCanvas(canvas) {
 }
 
 /**
+ * DSN's live scale settings: `DiceBox.update()` / `updateScale()` write `box.diceScene.config`,
+ * while `box.config` keeps the construction-time values.
+ */
+function liveScaleConfig(box) {
+  return box?.diceScene?.config ?? box?.config ?? null;
+}
+
+/** Snapshots the box's DSN scale settings before the first lease rescales it. */
+function retainBox(box) {
+  if (!box) return;
+  const state = boxScaleState.get(box);
+  if (state) {
+    state.count += 1;
+    return;
+  }
+  const config = liveScaleConfig(box);
+  boxScaleState.set(box, { scale: config?.scale, autoscale: config?.autoscale, lastAppliedScale: null, count: 1 });
+}
+
+function releaseBox(box) {
+  const state = box ? boxScaleState.get(box) : null;
+  if (state) state.count -= 1;
+}
+
+/** Never throws: a failing rescale must not break a roll or its cleanup. */
+function applyBoxScale(box, scale, autoscale) {
+  if (typeof box?.updateScale !== "function") return;
+  try {
+    // DSN's updateScale also rescales its dice factory.
+    box.updateScale(scale, autoscale);
+  } catch (err) {
+    console.warn(`${LOG_PREFIX}: could not rescale the dice`, err);
+  }
+}
+
+function applyLeaseScale(lease) {
+  if (!Number.isFinite(lease.confinedScale)) return;
+  const state = boxScaleState.get(lease.box);
+  if (state) state.lastAppliedScale = lease.confinedScale;
+  applyBoxScale(lease.box, lease.confinedScale, false);
+}
+
+/**
+ * Whether the user changed their DSN scale settings while a lease held the box: the live config
+ * matches neither the scale Fatecast applied nor the snapshot taken before it.
+ */
+function userRescaled(box, state) {
+  const live = liveScaleConfig(box);
+  if (!live) return false;
+  const ours = live.scale === state.lastAppliedScale && live.autoscale === false;
+  const original = live.scale === state.scale && live.autoscale === state.autoscale;
+  return !ours && !original;
+}
+
+/** Gives a box nobody holds anymore its original DSN scale back, unless the user rescaled it since. */
+function restoreBoxScale(box) {
+  const state = boxScaleState.get(box);
+  if (!state || state.count > 0) return;
+  boxScaleState.delete(box);
+  if (state.lastAppliedScale === null || userRescaled(box, state)) return;
+  const unknown = state.scale === undefined && state.autoscale === undefined;
+  applyBoxScale(box, unknown ? DSN_AUTOSCALE_EQUIVALENT : state.scale, unknown ? true : state.autoscale);
+}
+
+function confinedScaleFor(lease) {
+  return computeConfinedScale(lease.bounds, boxScaleState.get(lease.box) ?? liveScaleConfig(lease.box));
+}
+
+/**
  * Gives the DSN play area to its top lease, or back to DSN when no lease remains. A top lease
- * whose box was replaced (neither DSN's current box nor a just-released box) is never mutated:
- * after a release DSN gets its default play area back instead.
+ * whose box was replaced (not DSN's current box) is never mutated: after a release DSN gets its
+ * default play area back instead.
  */
 function syncDsn(dsn, releasedBoxes = []) {
   const remaining = leases.filter((lease) => lease.dsn === dsn);
   const top = remaining.at(-1);
+  // Original scales come back before DSN recomputes its default play area.
+  for (const box of new Set(releasedBoxes)) restoreBoxScale(box);
   try {
     if (!top) dsn?.resizePlayArea?.();
-    else if (top.box === dsn?.box || releasedBoxes.includes(top.box)) top.box.updateBoundaries(top.bounds);
-    else if (releasedBoxes.length) dsn?.resizePlayArea?.();
+    else if (top.box === dsn?.box) {
+      top.box.updateBoundaries(top.bounds);
+      applyLeaseScale(top);
+    } else if (releasedBoxes.length) dsn?.resizePlayArea?.();
   } catch (err) {
     console.warn(`${LOG_PREFIX}: could not restore the play area`, err);
+  }
+}
+
+/** Re-lifts every leased canvas (DSN's `_beforeShow` rewrites `style.zIndex` when a queued batch starts). */
+function reliftAll() {
+  for (const canvas of new Set(leases.map((lease) => lease.canvas).filter(Boolean))) syncCanvas(canvas);
+}
+
+function onRollStart() {
+  reliftAll();
+  // `_beforeShow` may run right after the hook fires, within the same batch start.
+  queueMicrotask(reliftAll);
+  setTimeout(reliftAll, 0);
+}
+
+/** Keeps the `diceSoNiceRollStart` listener registered exactly while leases exist. */
+function syncRollStartHook() {
+  const hooks = globalThis.Hooks;
+  try {
+    if (leases.length && rollStartHookId === null && typeof hooks?.on === "function" && typeof hooks?.off === "function") {
+      rollStartHookId = hooks.on(ROLL_START_HOOK, onRollStart) ?? onRollStart;
+    } else if (!leases.length && rollStartHookId !== null) {
+      const id = rollStartHookId;
+      rollStartHookId = null;
+      hooks?.off?.(ROLL_START_HOOK, typeof id === "number" ? id : onRollStart);
+    }
+  } catch (err) {
+    console.warn(`${LOG_PREFIX}: could not (un)register the roll start hook`, err);
   }
 }
 
@@ -236,6 +371,7 @@ function releaseLeases(targets) {
   for (const lease of removed) {
     leases.splice(leases.indexOf(lease), 1);
     releaseCanvas(lease.canvas);
+    releaseBox(lease.box);
   }
   for (const canvas of new Set(removed.map((lease) => lease.canvas).filter(Boolean))) syncCanvas(canvas);
   for (const dsn of new Set(removed.map((lease) => lease.dsn))) {
@@ -244,6 +380,7 @@ function releaseLeases(targets) {
       removed.filter((lease) => lease.dsn === dsn).map((lease) => lease.box),
     );
   }
+  syncRollStartHook();
   return true;
 }
 
@@ -258,18 +395,31 @@ function acquireLease(stageElement, popupElement, owner) {
     targetZ: popupZIndex(popupElement, stageElement),
   };
   let retained = false;
+  let boxRetained = false;
   try {
     retainCanvas(lease.canvas);
     retained = true;
+    retainBox(lease.box);
+    boxRetained = true;
+    lease.confinedScale = confinedScaleFor(lease);
     leases.push(lease);
+    syncRollStartHook();
     if (lease.canvas) syncCanvas(lease.canvas);
+    // DSN's updateBoundaries re-applies its stored scale, so the confined scale must follow it.
     lease.box.updateBoundaries(lease.bounds);
+    applyLeaseScale(lease);
   } catch (err) {
     console.warn(`${LOG_PREFIX}: could not confine the dice`, err);
     if (leases.includes(lease)) releaseLeases([lease]);
-    else if (retained && lease.canvas) {
-      releaseCanvas(lease.canvas);
-      syncCanvas(lease.canvas);
+    else {
+      if (retained && lease.canvas) {
+        releaseCanvas(lease.canvas);
+        syncCanvas(lease.canvas);
+      }
+      if (boxRetained) {
+        releaseBox(lease.box);
+        restoreBoxScale(lease.box);
+      }
     }
     return null;
   }
@@ -299,8 +449,15 @@ export function updateDsnConfinement(owner, stageElement, popupElement = null) {
   if (!measured || measured.dsn !== lease.dsn) return false;
 
   const previousCanvas = lease.canvas;
-  lease.box = measured.box;
+  const previousBox = lease.box;
+  if (measured.box !== previousBox) {
+    retainBox(measured.box);
+    lease.box = measured.box;
+    releaseBox(previousBox);
+    restoreBoxScale(previousBox);
+  }
   lease.bounds = measured.bounds;
+  lease.confinedScale = confinedScaleFor(lease);
   lease.targetZ = popupZIndex(popupElement, stageElement);
   if (measured.canvas !== previousCanvas) {
     retainCanvas(measured.canvas);

@@ -19,6 +19,7 @@ import {
   releaseDsnConfinement,
   updateDsnConfinement,
 } from "../dice/dsn-bridge.mjs";
+import { mountDsnPreview } from "../dice/dsn-preview.mjs";
 import {
   animateNativeD20,
   prefersReducedMotion,
@@ -149,6 +150,37 @@ function ownsParticipant(p) {
 }
 
 /** Pending, allowed by the authoritative phase (Help: helpers first, then the leader), and owned. */
+/** Whose Dice So Nice! appearance the hero preview wears: the local owner, else a player owner. */
+function previewUserId(p) {
+  if (!p) return null;
+  if (!isGM() && ownsParticipant(p)) return game.user?.id ?? null;
+  if (p.userId) return p.userId;
+  const owners = [...(p.ownerUserIds ?? []), ...(p.ownerIds ?? [])];
+  return owners.find((id) => game.users?.get?.(id) && !game.users.get(id).isGM) ?? owners[0] ?? null;
+}
+
+/**
+ * Hands the altar to the live 3D d20 (`on`) or back to the SVG d20. While hidden, the SVG die
+ * leaves the tab order and the accessibility tree so the preview stays the single control.
+ */
+function setAltarPreview(altar, on) {
+  if (!altar?.classList) return;
+  altar.classList.toggle("has-dsn-preview", on);
+  const die = altar.querySelector?.(".fc-hero__die");
+  if (!die) return;
+  const saved = die.dataset.fcDsnTabindex;
+  if (on) {
+    if (saved === undefined) die.dataset.fcDsnTabindex = die.getAttribute("tabindex") ?? "";
+    die.tabIndex = -1;
+    die.setAttribute("aria-hidden", "true");
+  } else if (saved !== undefined) {
+    if (saved === "") die.removeAttribute("tabindex");
+    else die.setAttribute("tabindex", saved);
+    die.removeAttribute("aria-hidden");
+    delete die.dataset.fcDsnTabindex;
+  }
+}
+
 function canUserRoll(p, session) {
   return isPending(p) && isParticipantRollable(session, p) && (isGM() || ownsParticipant(p));
 }
@@ -277,6 +309,8 @@ function freshState(sessionId = null) {
     lastPhase: null,
     synced: false,
     disposed: false,
+    /** A live DSN preview failed for this session: keep the native d20 instead of retrying every render. */
+    dsnPreviewFailed: false,
   };
 }
 
@@ -653,6 +687,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
   #mountedStageKey = null;
   /** Scopes this popup's Dice So Nice! confinements. */
   #dsnOwner = Symbol("fatecast-popup-dsn");
+  /** Live 3D d20 on the hero altar while the hero roll is pending: { handle, container, participantId, st, ready }. */
+  #dsnPreview = null;
 
   get sessionId() {
     return this.fcState.sessionId;
@@ -690,9 +726,11 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       el.classList.toggle(`fc-layout-${layout}`, this.#view?.layout === layout);
     }
     this.#bindDragHandle();
+    this.#syncDsnPreview();
   }
 
   async _preClose(options) {
+    this.#destroyDsnPreview();
     this.#releaseDsnStage();
     await super._preClose?.(options);
   }
@@ -700,10 +738,17 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
   _onClose(options) {
     super._onClose(options);
     this.#closed = true;
+    this.#destroyDsnPreview();
     this.#releaseDsnStage();
     if (!this.#programmaticClose && this.fcState.sessionId) dismissedSessionId = this.fcState.sessionId;
     disposeState(this.fcState);
     if (popup === this) popup = null;
+  }
+
+  /** A minimized window has no altar to show: the live preview goes right away. */
+  async minimize(...args) {
+    this.#destroyDsnPreview();
+    return super.minimize(...args);
   }
 
   /** True once this window started closing; a closed popup is never re-rendered or reused. */
@@ -714,6 +759,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
   async closeQuietly() {
     this.#programmaticClose = true;
     this.#closed = true;
+    this.#destroyDsnPreview();
     this.#releaseDsnStage();
     disposeState(this.fcState);
     try {
@@ -889,6 +935,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (this.#closed) return;
     const isNew = this.fcState.sessionId !== projected.sessionId;
     if (isNew) {
+      this.#destroyDsnPreview();
       this.#releaseDsnStage();
       disposeState(this.fcState);
       this.fcState = freshState(projected.sessionId);
@@ -1095,6 +1142,12 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       !this.fcState.minimized &&
       isDsnAvailable() &&
       (!stageElement || canConfineToStage(stageElement));
+    // The live preview yields the altar: hidden while the 3D throw plays there, gone for a native tumble.
+    const previewAtStart = this.#dsnPreview;
+    if (stageElement) {
+      if (useDsn) this.#dsnPreview?.handle.setHidden(true);
+      else this.#destroyDsnPreview();
+    }
     if (useDsn) {
       setNativeD20State(diceEl, { state: "waiting" });
       const rollToken = String(++dsnRollSeq);
@@ -1116,6 +1169,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
           stageElement.classList.remove("is-dsn-rolling");
           delete stageElement.dataset.fcDsnToken;
         }
+        // A late roll must never tear down a preview mounted after it started.
+        if (stageElement && !isStale() && this.#dsnPreview === previewAtStart) this.#destroyDsnPreview();
       }
       if (isStale()) return false;
       // On timeout the 3D throw may still be in flight: settle quietly instead of a second tumble.
@@ -1184,6 +1239,82 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (data.total !== null) setNativeD20Value(diceEl, data.total, { pop: true });
     heroEl.classList.remove("is-rolling");
     return !isStale();
+  }
+
+  /**
+   * Keeps the hero altar's live DSN d20 in step with the view: mounted for an idle pending hero,
+   * carried over to a re-rendered altar while that roll is in flight, destroyed otherwise.
+   */
+  #syncDsnPreview() {
+    const st = this.fcState;
+    const view = this.#view;
+    const hero = view?.layout === "hero" ? (view.stage?.hero ?? null) : null;
+    const altar = hero ? this.element?.querySelector?.(`[data-fc-hero="${cssEscape(hero.id)}"] .fc-hero__altar`) : null;
+    const keep =
+      Boolean(altar) &&
+      !this.#closed &&
+      !st.disposed &&
+      !st.minimized &&
+      !st.dsnPreviewFailed &&
+      !hero.revealed &&
+      !hero.result?.take10 &&
+      this.session?.rollMode !== "take10" &&
+      !prefersReducedMotion() &&
+      isDsnAvailable();
+    const current = this.#dsnPreview;
+    if (current && (!keep || current.participantId !== hero.id || current.st !== st)) this.#destroyDsnPreview();
+    if (!keep) return;
+    if (!this.#dsnPreview) {
+      if (!hero.pending || hero.rolling) return;
+      this.#mountDsnPreview(altar, hero);
+    }
+    const preview = this.#dsnPreview;
+    if (!preview) return;
+    if (hero.rolling) preview.handle.setHidden(true);
+    if (preview.container.parentNode !== altar) altar.appendChild(preview.container);
+    setAltarPreview(altar, preview.ready);
+    preview.handle.setInteractive(Boolean(hero.rollable && hero.canRoll));
+  }
+
+  #mountDsnPreview(altar, hero) {
+    const st = this.fcState;
+    const container = document.createElement("div");
+    container.className = "fc-hero__dsn-preview";
+    altar.appendChild(container);
+    const record = { container, participantId: hero.id, st, ready: false, handle: null };
+    this.#dsnPreview = record;
+    const giveUp = () => {
+      if (this.#dsnPreview !== record) return;
+      st.dsnPreviewFailed = true;
+      this.#destroyDsnPreview();
+    };
+    record.handle = mountDsnPreview(container, {
+      userId: previewUserId(this.#participant(hero.id)),
+      reducedMotion: prefersReducedMotion(),
+      label: hero.ctaLabel,
+      onClick: () => {
+        this.submitRoll(record.participantId).catch((err) => console.error(`${MODULE_ID} | roll request failed`, err));
+      },
+      // A preview dying at runtime (lost WebGL context) hands the altar straight back to the SVG d20.
+      onFailure: giveUp,
+    });
+    record.handle.ready.then((ok) => {
+      if (this.#dsnPreview !== record) return;
+      if (!ok) return giveUp();
+      record.ready = true;
+      setAltarPreview(record.container.parentNode, true);
+    });
+  }
+
+  /** Idempotent: tears the live preview down and hands the altar back to the native d20. */
+  #destroyDsnPreview() {
+    const record = this.#dsnPreview;
+    if (!record) return;
+    this.#dsnPreview = null;
+    setAltarPreview(record.container.parentNode, false);
+    record.handle?.destroy();
+    record.container.remove();
+    for (const el of this.element?.querySelectorAll?.(".fc-hero__altar.has-dsn-preview") ?? []) setAltarPreview(el, false);
   }
 
   /** Drops the stage's DSN rolling state and restores Dice So Nice!'s normal play area. */
@@ -1303,9 +1434,13 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
 
   static async #onToggleMinimize() {
     this.fcState.minimized = !this.fcState.minimized;
-    if (this.fcState.minimized) this.#releaseDsnStage();
+    if (this.fcState.minimized) {
+      this.#destroyDsnPreview();
+      this.#releaseDsnStage();
+    }
     this.element?.classList.toggle("is-minimized", this.fcState.minimized);
     await this.#refresh();
+    this.#syncDsnPreview();
     this.#syncPosition();
   }
 
