@@ -1,8 +1,7 @@
-import { startSession } from "../socket.mjs";
+import { getLatestExtended, startExtendedCheck, startSession } from "../socket.mjs";
 import { localizeError } from "../errors.mjs";
 import {
   SESSION_ROLL_MODES,
-  SUPPORTED_MODES,
   SITUATIONAL_BONUS_MAX,
   SITUATIONAL_BONUS_MIN,
   normalizeSessionRollMode,
@@ -24,6 +23,23 @@ import {
   T20_DC_PRESETS,
   T20_RESISTANCES,
 } from "../constants.mjs";
+import {
+  EXTENDED_LIMITS,
+  REQUESTER_MODES,
+  assignOpposedSides,
+  canLinkExtended,
+  clampMaxFailures,
+  clampTargetSuccesses,
+  normalizeExtendedConfig,
+  opposedSideIssues,
+  pickOpposedSide,
+  freshPrefillReset,
+  isHiddenDcLocked,
+  prefillExtendedFields,
+  prefillExtendedLink,
+  resolveOpposedSlots,
+  prefillTargetMode,
+} from "./requester-rules.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -44,7 +60,6 @@ function warnUnavailableParticipants(session) {
 
 const TEMPLATE = `modules/${MODULE_ID}/templates/requester.hbs`;
 const CHECK_TYPES = Object.freeze({ SKILL: "skill", ATTRIBUTE: "attribute" });
-const TARGET_MODES = Object.freeze(["all", "selected", "manual"]);
 const DC_MIN = 0;
 const DC_MAX = 99;
 
@@ -160,6 +175,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       selectAllPCs: FatecastRequesterApp._onSelectAllPCs,
       selectCanvasTokens: FatecastRequesterApp._onSelectCanvasTokens,
       clearTargets: FatecastRequesterApp._onClearTargets,
+      unlinkExtended: FatecastRequesterApp._onUnlinkExtended,
       submit: FatecastRequesterApp._onSubmit,
     },
   };
@@ -197,12 +213,21 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       selectedIds: new Set(),
       leaderId: null,
       helperIds: new Set(),
+      sideAId: null,
+      sideBId: null,
+      targetSuccesses: EXTENDED_LIMITS.TARGET_SUCCESSES_DEFAULT,
+      maxFailures: EXTENDED_LIMITS.MAX_FAILURES_DEFAULT,
+      // Stage of an active Extended Check: its resolved results are recorded automatically.
+      extendedId: null,
+      // The linked Extended Check hides its DC: hiddenDc stays on until the stage is unlinked.
+      extendedHiddenDc: false,
       submitting: false,
     };
     this._targets = null;
     this._pendingTargetMode = "selected";
     this._pendingTargetIds = null;
     this._pendingHelp = null;
+    this._pendingOpposed = null;
     this.applyPrefill(prefill);
   }
 
@@ -215,6 +240,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       pendingMode: this._pendingTargetMode,
       pendingIds: this._pendingTargetIds,
       pendingHelp: this._pendingHelp,
+      pendingOpposed: this._pendingOpposed,
     });
   }
 
@@ -227,8 +253,9 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     const s = this.#formState;
     const before = this.#snapshot();
 
-    // Opposed and Extended are not implemented yet, so they can't be prefilled either.
-    if (SUPPORTED_MODES.includes(prefill.mode)) this.#changeMode(prefill.mode);
+    const reset = freshPrefillReset(prefill);
+    if (reset) Object.assign(s, reset);
+    if (REQUESTER_MODES.includes(prefill.mode)) this.#changeMode(prefill.mode);
     if (Object.values(DELIVERY_MODES).includes(prefill.delivery)) s.delivery = prefill.delivery;
     if (Object.values(GROUP_CRITERIA).includes(prefill.groupCriterion)) s.groupCriterion = prefill.groupCriterion;
     if (typeof prefill.title === "string") s.title = prefill.title;
@@ -243,6 +270,15 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     if ("situationalBonus" in prefill) s.situationalBonus = normalizeSessionSituationalBonus(prefill.situationalBonus);
     if ("rollMode" in prefill) s.rollMode = normalizeSessionRollMode(prefill.rollMode);
     else if (prefill.take10 === true) s.rollMode = SESSION_ROLL_MODES.TAKE10;
+    Object.assign(s, prefillExtendedFields(prefill));
+    const link = prefillExtendedLink(prefill);
+    if (link.present) {
+      s.extendedId = link.extendedId;
+      const active = safeCall(() => getLatestExtended(), null);
+      const activeHidden = Boolean(active?.hiddenDc) && active?.extendedId === link.extendedId;
+      s.extendedHiddenDc = Boolean(link.extendedId) && (activeHidden || Boolean(prefill.extendedHiddenDc));
+    }
+    if (isHiddenDcLocked(s)) s.hiddenDc = true;
 
     const resistance = prefill.resistance ?? (prefill.checkType === "resistance" ? prefill.skillKey : null);
     if (resistance) {
@@ -265,7 +301,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       s.attributeKey = String(prefill.attributeKey);
     }
 
-    if (TARGET_MODES.includes(prefill.targetMode)) this._pendingTargetMode = prefill.targetMode;
+    const targetMode = prefillTargetMode(prefill);
+    if (targetMode) this._pendingTargetMode = targetMode;
     if (Array.isArray(prefill.targetIds)) {
       this._pendingTargetIds = prefill.targetIds.map(String);
       this._pendingTargetMode = "manual";
@@ -278,7 +315,15 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
         helperIds: hasHelpers ? prefill.helperIds.map(String) : null,
       };
     }
-    if (this._targets && (this._pendingTargetMode || this._pendingHelp)) {
+    const hasSideA = prefill.sideAId !== undefined && prefill.sideAId !== null && prefill.sideAId !== "";
+    const hasSideB = prefill.sideBId !== undefined && prefill.sideBId !== null && prefill.sideBId !== "";
+    if (hasSideA || hasSideB) {
+      this._pendingOpposed = {
+        sideAId: hasSideA ? String(prefill.sideAId) : null,
+        sideBId: hasSideB ? String(prefill.sideBId) : null,
+      };
+    }
+    if (this._targets && (this._pendingTargetMode || this._pendingHelp || this._pendingOpposed)) {
       this.#loadTargets();
       this.#applyPendingTargets();
     }
@@ -294,10 +339,15 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     this.#setSelection(ids);
   }
 
-  /** Current selection in meaningful order: leader first in Help mode, insertion order otherwise. */
+  /**
+   * Current selection in meaningful order: leader first in Help mode, Side A then Side B in
+   * Opposed mode, insertion order otherwise.
+   */
   #orderedSelection() {
     const s = this.#formState;
-    return s.mode === CHECK_MODES.HELP ? [s.leaderId, ...s.helperIds].filter(Boolean) : [...s.selectedIds];
+    if (s.mode === CHECK_MODES.HELP) return [s.leaderId, ...s.helperIds].filter(Boolean);
+    if (s.mode === CHECK_MODES.OPPOSED) return [s.sideAId, s.sideBId].filter(Boolean);
+    return [...s.selectedIds];
   }
 
   /* -------------------------------------------- */
@@ -331,6 +381,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     for (const id of [...s.selectedIds]) if (!known.has(id)) s.selectedIds.delete(id);
     for (const id of [...s.helperIds]) if (!known.has(id)) s.helperIds.delete(id);
     if (s.leaderId && !known.has(s.leaderId)) s.leaderId = null;
+    if (s.sideAId && !known.has(s.sideAId)) s.sideAId = null;
+    if (s.sideBId && !known.has(s.sideBId)) s.sideBId = null;
     return this._targets;
   }
 
@@ -345,10 +397,12 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     const mode = this._pendingTargetMode;
     const ids = this._pendingTargetIds;
     const help = this._pendingHelp;
+    const opposed = this._pendingOpposed;
     this._pendingTargetMode = null;
     this._pendingTargetIds = null;
     this._pendingHelp = null;
-    if (!mode && !help) return;
+    this._pendingOpposed = null;
+    if (!mode && !help && !opposed) return;
 
     let picked = null;
     if (mode === "all") picked = this._targets.filter((t) => t.isPC && t.isConnected).map((t) => t.id);
@@ -365,13 +419,38 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       const rest = (helpers ?? base).filter((id) => id !== leader);
       picked = [leader, ...rest].filter(Boolean);
     }
+    if (opposed) {
+      const slots = resolveOpposedSlots({
+        explicitA: opposed.sideAId ? this.#resolveTargetId(opposed.sideAId) : null,
+        explicitB: opposed.sideBId ? this.#resolveTargetId(opposed.sideBId) : null,
+        base: picked ?? this.#orderedSelection(),
+      });
+      // Assigned slot by slot: an explicit Side B alone must never shift into Side A.
+      if (this.#formState.mode === CHECK_MODES.OPPOSED) {
+        const s = this.#formState;
+        s.sideAId = slots.sideAId;
+        s.sideBId = slots.sideBId;
+        s.selectedIds = new Set([slots.sideAId, slots.sideBId].filter(Boolean));
+        s.leaderId = null;
+        s.helperIds = new Set();
+        return;
+      }
+      picked = [slots.sideAId, slots.sideBId].filter(Boolean);
+    }
     if (picked) this.#setSelection([...new Set(picked)]);
   }
 
-  /** In Help mode the first id becomes the leader and the remaining ids become helpers. */
+  /**
+   * In Help mode the first id becomes the leader and the remaining ids become helpers; in Opposed
+   * mode the first two ids become Side A and Side B.
+   */
   #setSelection(ids) {
     const s = this.#formState;
     s.selectedIds = new Set(ids);
+    const sides = s.mode === CHECK_MODES.OPPOSED ? assignOpposedSides(ids) : { sideAId: null, sideBId: null };
+    s.sideAId = sides.sideAId;
+    s.sideBId = sides.sideBId;
+    if (s.mode === CHECK_MODES.OPPOSED) s.selectedIds = new Set([sides.sideAId, sides.sideBId].filter(Boolean));
     if (s.mode === CHECK_MODES.HELP) {
       const [leader, ...helpers] = ids;
       s.leaderId = leader ?? null;
@@ -432,6 +511,12 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       }
       return out;
     }
+    if (s.mode === CHECK_MODES.OPPOSED) {
+      const sideA = byId.get(s.sideAId);
+      const sideB = s.sideBId !== s.sideAId ? byId.get(s.sideBId) : null;
+      return [sideA && toParticipant(sideA, "sideA"), sideB && toParticipant(sideB, "sideB")].filter(Boolean);
+    }
+    if (s.mode === CHECK_MODES.EXTENDED) return [];
     return [...s.selectedIds]
       .map((id) => byId.get(id))
       .filter(Boolean)
@@ -441,6 +526,11 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
   #validation() {
     const s = this.#formState;
     const issues = [];
+    // The Extended container only needs its DC; checks and targets are chosen per stage.
+    if (s.mode === CHECK_MODES.EXTENDED) {
+      if (s.dcInvalid) issues.push("FATECAST.Requester.Validation.InvalidDC");
+      return issues;
+    }
     if (s.checkType === CHECK_TYPES.SKILL) {
       if (!s.skillKey) issues.push("FATECAST.Requester.Validation.NoSkill");
       else if (!this.#isKnownSkill(s.skillKey)) issues.push("FATECAST.Requester.Validation.InvalidSkill");
@@ -452,8 +542,10 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     } else if (!this.#isKnownAttribute(s.attributeKey)) {
       issues.push("FATECAST.Requester.Validation.InvalidAttribute");
     }
-    if (s.dcInvalid) issues.push("FATECAST.Requester.Validation.InvalidDC");
-    if (s.mode === CHECK_MODES.HELP) {
+    if (s.dcInvalid && s.mode !== CHECK_MODES.OPPOSED) issues.push("FATECAST.Requester.Validation.InvalidDC");
+    if (s.mode === CHECK_MODES.OPPOSED) {
+      issues.push(...opposedSideIssues(s));
+    } else if (s.mode === CHECK_MODES.HELP) {
       if (!s.leaderId) issues.push("FATECAST.Requester.Validation.NoLeader");
       if (![...s.helperIds].some((id) => id !== s.leaderId)) issues.push("FATECAST.Requester.Validation.NoHelpers");
     } else if (!s.selectedIds.size) {
@@ -479,6 +571,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     context.isTargets = partId === "targets";
     context.isFooter = partId === "footer";
     context.isHelp = this.#formState.mode === CHECK_MODES.HELP;
+    context.isOpposed = this.#formState.mode === CHECK_MODES.OPPOSED;
+    context.isExtended = this.#formState.mode === CHECK_MODES.EXTENDED;
 
     if (partId === "check") this.#prepareCheckContext(context);
     else if (partId === "rules") this.#prepareRulesContext(context);
@@ -497,7 +591,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       label: skillByKey.get(key)?.label ?? key.toUpperCase(),
       active: s.checkType === CHECK_TYPES.SKILL && s.skillKey === key,
     }));
-    context.modes = SUPPORTED_MODES.map((value) => ({
+    context.modes = REQUESTER_MODES.map((value) => ({
       value,
       label: MODE_LABELS[value],
       active: s.mode === value,
@@ -539,7 +633,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     context.dcMin = DC_MIN;
     context.dcMax = DC_MAX;
     context.dcPresets = T20_DC_PRESETS.map((value) => ({ value, active: s.dc === value }));
-    context.hiddenDc = s.hiddenDc;
+    context.hiddenDcLocked = isHiddenDcLocked(s);
+    context.hiddenDc = s.hiddenDc || context.hiddenDcLocked;
     context.allowUntrainedOverride = s.allowUntrainedOverride;
     context.situationalBonus = s.situationalBonus;
     context.bonusMin = SITUATIONAL_BONUS_MIN;
@@ -563,11 +658,27 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       label: DELIVERY_LABELS[value],
       active: s.delivery === value,
     }));
+    // Opposed checks compare both totals: no DC to set or hide.
+    context.showDc = s.mode !== CHECK_MODES.OPPOSED;
+    context.showRollRules = s.mode !== CHECK_MODES.EXTENDED;
+    context.targetSuccesses = s.targetSuccesses;
+    context.maxFailures = s.maxFailures;
+    context.successesMin = EXTENDED_LIMITS.TARGET_SUCCESSES_MIN;
+    context.successesMax = EXTENDED_LIMITS.TARGET_SUCCESSES_MAX;
+    context.failuresMin = EXTENDED_LIMITS.MAX_FAILURES_MIN;
+    context.failuresMax = EXTENDED_LIMITS.MAX_FAILURES_MAX;
+    context.extendedLinked = Boolean(s.extendedId) && canLinkExtended(s.mode);
   }
 
   async #prepareTargetsContext(context) {
     const s = this.#formState;
     const isHelp = s.mode === CHECK_MODES.HELP;
+    const isOpposed = s.mode === CHECK_MODES.OPPOSED;
+    if (s.mode === CHECK_MODES.EXTENDED) {
+      context.targets = [];
+      context.hasTargets = false;
+      return;
+    }
     const attributes = this.#attributes();
     const attrLabel = (key) => (key ? (attributes.find((a) => a.key === key)?.label ?? attributeFallbackLabel(key)) : "");
     const hasCheck = s.checkType === CHECK_TYPES.SKILL ? Boolean(s.skillKey) : Boolean(s.attributeKey);
@@ -582,8 +693,20 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       (this._targets ?? []).map(async (t) => {
         const isLeader = isHelp && s.leaderId === t.id;
         const isHelper = isHelp && !isLeader && s.helperIds.has(t.id);
-        const included = isHelp ? isLeader || isHelper : s.selectedIds.has(t.id);
-        const row = { ...t, isLeader, isHelper, included, preview: null, previewError: false, previewErrorText: "" };
+        const isSideA = isOpposed && s.sideAId === t.id;
+        const isSideB = isOpposed && !isSideA && s.sideBId === t.id;
+        const included = isHelp ? isLeader || isHelper : isOpposed ? isSideA || isSideB : s.selectedIds.has(t.id);
+        const row = {
+          ...t,
+          isLeader,
+          isHelper,
+          isSideA,
+          isSideB,
+          included,
+          preview: null,
+          previewError: false,
+          previewErrorText: "",
+        };
         if (!included || !hasCheck) return row;
         try {
           const preview = await previewParticipantModifier(t, query);
@@ -620,9 +743,13 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       s.mode === CHECK_MODES.INDIVIDUAL && s.delivery === DELIVERY_MODES.POPUP && context.participantCount > 1;
     context.canSubmit = !issues.length && !s.submitting;
     context.submitting = s.submitting;
-    context.submitLabel = s.delivery === DELIVERY_MODES.CHAT
-      ? "FATECAST.Requester.Submit.Chat"
-      : "FATECAST.Requester.Submit.Popup";
+    context.showCount = s.mode !== CHECK_MODES.EXTENDED;
+    context.submitLabel = s.mode === CHECK_MODES.EXTENDED
+      ? "FATECAST.Requester.Submit.Extended"
+      : s.delivery === DELIVERY_MODES.CHAT
+        ? "FATECAST.Requester.Submit.Chat"
+        : "FATECAST.Requester.Submit.Popup";
+    context.submitIcon = s.mode === CHECK_MODES.EXTENDED ? "fa-list-check" : "fa-dice-d20";
   }
 
   /* -------------------------------------------- */
@@ -732,6 +859,12 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
         break;
       }
       case "hiddenDc":
+        if (!el.checked && isHiddenDcLocked(s)) {
+          el.checked = true;
+          s.hiddenDc = true;
+          ui.notifications?.warn(game.i18n.localize("FATECAST.Requester.Extended.HiddenDcLocked"));
+          break;
+        }
         s.hiddenDc = el.checked;
         break;
       case "allowUntrainedOverride":
@@ -743,6 +876,22 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
         break;
       case "groupCriterion":
         if (Object.values(GROUP_CRITERIA).includes(el.value)) s.groupCriterion = el.value;
+        break;
+      case "targetSuccesses":
+        s.targetSuccesses = clampTargetSuccesses(el.value, s.targetSuccesses);
+        el.value = String(s.targetSuccesses);
+        break;
+      case "maxFailures":
+        s.maxFailures = clampMaxFailures(el.value, s.maxFailures);
+        el.value = String(s.maxFailures);
+        break;
+      case "sideA":
+      case "sideB":
+        if (el.checked) {
+          Object.assign(s, pickOpposedSide(s, el.dataset.field === "sideA" ? "a" : "b", el.value));
+          s.selectedIds = new Set([s.sideAId, s.sideBId].filter(Boolean));
+        }
+        this.#renderParts("targets", "footer");
         break;
       case "altAttribute":
         s.altAttribute = el.value || null;
@@ -785,7 +934,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
 
   static _onSetMode(_event, target) {
     const mode = target.dataset.mode;
-    if (!SUPPORTED_MODES.includes(mode) || mode === this.#formState.mode) return;
+    if (!REQUESTER_MODES.includes(mode) || mode === this.#formState.mode) return;
     this.#changeMode(mode);
     this.#renderParts("check", "rules", "targets", "footer");
   }
@@ -863,6 +1012,49 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     this.#renderParts("targets", "footer");
   }
 
+  static _onUnlinkExtended() {
+    this.#formState.extendedId = null;
+    this.#formState.extendedHiddenDc = false;
+    this.#renderParts("rules", "footer");
+  }
+
+  /** Extended mode creates the tracker container; the Tracker HUD opens via the transport event. */
+  async #submitExtended() {
+    const s = this.#formState;
+    const issues = this.#validation();
+    if (issues.length) {
+      ui.notifications.warn(game.i18n.localize(issues[0]));
+      return;
+    }
+    s.submitting = true;
+    let started = false;
+    try {
+      await this.#renderParts("footer");
+      await startExtendedCheck(normalizeExtendedConfig({
+        title: s.title,
+        dc: s.dc,
+        hiddenDc: s.hiddenDc,
+        targetSuccesses: s.targetSuccesses,
+        maxFailures: s.maxFailures,
+      }));
+      started = true;
+    } catch (err) {
+      console.error(`${MODULE_ID} | startExtendedCheck failed`, err);
+      ui.notifications.error(game.i18n.format("FATECAST.Requester.Errors.StartFailed", { error: localizeError(err) }));
+    } finally {
+      s.submitting = false;
+    }
+    if (!started) {
+      if (this.rendered) this.#renderParts("footer");
+      return;
+    }
+    try {
+      await this.close();
+    } catch (err) {
+      console.error(`${MODULE_ID} | Failed to close the Requester after starting an extended check`, err);
+    }
+  }
+
   /**
    * Re-reads the scene before submitting. Returns the names of selected targets that vanished
    * (after pruning them and re-rendering), or an empty array when the selection is intact.
@@ -881,6 +1073,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
   static async _onSubmit() {
     const s = this.#formState;
     if (s.submitting) return;
+    if (s.mode === CHECK_MODES.EXTENDED) return this.#submitExtended();
 
     const vanished = this.#refreshTargetsForSubmit();
     if (vanished.length) {
@@ -897,6 +1090,7 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     }
 
     const participants = this.#participants();
+    const isOpposed = s.mode === CHECK_MODES.OPPOSED;
     const payload = {
       title: s.title.trim(),
       mode: s.mode,
@@ -905,8 +1099,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       skillKey: s.checkType === CHECK_TYPES.SKILL ? s.skillKey : null,
       attributeKey: this.#effectiveAttributeKey(),
       oficioKey: s.checkType === CHECK_TYPES.SKILL ? s.oficioKey : null,
-      dc: s.dc,
-      hiddenDc: s.hiddenDc,
+      dc: isOpposed ? null : s.dc,
+      hiddenDc: isOpposed ? false : s.hiddenDc || isHiddenDcLocked(s),
       allowUntrainedOverride: s.allowUntrainedOverride,
       situationalBonus: normalizeSessionSituationalBonus(s.situationalBonus),
       rollMode: normalizeSessionRollMode(s.rollMode),
@@ -917,6 +1111,11 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       payload.leaderId = s.leaderId;
       payload.helperIds = participants.filter((p) => p.role === "helper").map((p) => p.id);
     }
+    if (isOpposed) {
+      payload.sideAId = s.sideAId;
+      payload.sideBId = s.sideBId;
+    }
+    if (s.extendedId && canLinkExtended(s.mode)) payload.extendedId = s.extendedId;
 
     s.submitting = true;
     let started = false;

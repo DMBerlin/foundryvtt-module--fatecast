@@ -372,17 +372,18 @@ test("saveToGMFlag persists a public check fully and unsets when closed", async 
   const { extendedId } = m.createExtended({ title: "Fuga", dc: 20 });
   m.recordStageResult(extendedId, stage(true, { id: "1" }));
   assert.equal(await m.saveToGMFlag(user, { secretStorage }), true);
-  assert.deepEqual(user.calls[0], ["unsetFlag", MODULE_ID, "activeExtendedCheck"]);
-  assert.deepEqual(user.calls[1].slice(0, 3), ["setFlag", MODULE_ID, "activeExtendedCheck"]);
-  assert.deepEqual(user.calls[1][3], m.getActive());
+  // A replacement is a single setFlag: never an unset that an F5 could interrupt.
+  assert.equal(user.calls.length, 1);
+  assert.deepEqual(user.calls[0].slice(0, 3), ["setFlag", MODULE_ID, "activeExtendedCheck"]);
+  assert.deepEqual(user.calls[0][3], m.getActive());
   assert.deepEqual(user.getFlag(MODULE_ID, EXTENDED_FLAG_KEY), m.getActive());
   assert.equal(secretStorage.map.size, 0, "stale secret removed");
 
   m.closeExtended(extendedId);
   secretStorage.setItem(EXTENDED_SECRETS_KEY, "stale");
   assert.equal(await m.saveToGMFlag(user, { secretStorage }), true);
-  assert.deepEqual(user.calls[2], ["unsetFlag", MODULE_ID, "activeExtendedCheck"]);
-  assert.equal(user.calls.length, 3);
+  assert.deepEqual(user.calls[1], ["unsetFlag", MODULE_ID, "activeExtendedCheck"]);
+  assert.equal(user.calls.length, 2);
   assert.equal(user.getFlag(MODULE_ID, EXTENDED_FLAG_KEY), undefined);
   assert.equal(secretStorage.map.size, 0);
 
@@ -404,8 +405,8 @@ test("hidden-DC checks keep DC and verdicts out of the replicated User flag", as
   assert.equal(await m.saveToGMFlag(user, { secretStorage }), true);
 
   const flag = user.getFlag(MODULE_ID, EXTENDED_FLAG_KEY);
-  for (const key of ["dc", "successes", "failures"]) assert.equal(key in flag, false, key);
-  for (const evt of flag.events) assert.equal("success" in evt, false);
+  for (const key of ["dc", "successes", "failures"]) assert.equal(flag[key], null, key);
+  for (const evt of flag.events) assert.deepEqual([evt.success, evt.total], [null, null]);
   assert.equal(flag.status, "in_progress");
   assert.equal(flag.hiddenDc, true);
   assert.equal(JSON.stringify(flag).includes("27"), false);
@@ -414,7 +415,11 @@ test("hidden-DC checks keep DC and verdicts out of the replicated User flag", as
   assert.deepEqual(secret, {
     extendedId,
     dc: 27,
-    eventVerdicts: [{ id: "1", success: true }, { id: "2", success: null }, { id: "3", success: false }],
+    eventVerdicts: [
+      { id: "1", success: true, total: 30 },
+      { id: "2", success: null, total: null },
+      { id: "3", success: false, total: 8 },
+    ],
     status: "in_progress",
   });
 
@@ -463,7 +468,7 @@ test("a hidden-DC snapshot never inherits dc/successes/failures from an earlier 
     m.createExtended({ title: "Secreta", dc: 27, hiddenDc: true });
     await m.saveToGMFlag(user, { secretStorage });
     const flag = user.getFlag(MODULE_ID, EXTENDED_FLAG_KEY);
-    for (const key of ["dc", "successes", "failures"]) assert.equal(key in flag, false, key);
+    for (const key of ["dc", "successes", "failures"]) assert.equal(flag[key], null, key);
     assert.equal(flag.hiddenDc, true);
   }
 });
@@ -615,7 +620,7 @@ test("tracker module imports without Foundry and builds a pure view model", () =
   assert.deepEqual(ctx.failurePips, []);
   assert.equal(ctx.successCount, null);
   assert.deepEqual(ctx.stages.map((s) => s.outcome), ["recorded", "skipped", "recorded"]);
-  assert.equal(ctx.stages[2].total, 9);
+  assert.equal(ctx.stages[2].total, "—", "hidden-DC totals are never shown to players");
   assert.equal(ctx.stages[1].label, "Misticismo");
   assert.equal(ctx.dcBadge, null, "hidden DC never shown to players");
   assert.equal(ctx.controls, null, "no GM controls for players");
@@ -627,6 +632,7 @@ test("tracker module imports without Foundry and builds a pure view model", () =
   assert.equal(raw.dcBadge, null);
   assert.equal(raw.verdictsHidden, true);
   assert.ok(raw.stages.every((s) => s.outcome !== "success" && s.outcome !== "failure"));
+  assert.ok(raw.stages.every((s) => s.total === "—"));
 
   const gm = bare.buildExtendedTrackerContext(projectExtendedForAudience(state, { isGM: true }), { isGM: true });
   assert.equal(gm.verdictsHidden, false);

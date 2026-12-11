@@ -26,6 +26,9 @@ export const ERROR_MESSAGES = Object.freeze({
   PARTICIPANT_NOT_PENDING: "FATECAST.Errors.ParticipantNotPending",
   WRONG_PHASE: "FATECAST.Errors.WrongPhase",
   NO_EVALUATOR: "FATECAST.Errors.RollUnavailable",
+  // Extended Checks
+  EXTENDED_NOT_ACTIVE: "FATECAST.Errors.ExtendedNotActive",
+  EXTENDED_PERSIST_FAILED: "FATECAST.Errors.ExtendedPersistFailed",
   // Adapter
   TRAINED_ONLY_BLOCKED: "FATECAST.Errors.TrainedOnlyBlocked",
   SKILL_NOT_FOUND: "FATECAST.Errors.SkillNotFound",

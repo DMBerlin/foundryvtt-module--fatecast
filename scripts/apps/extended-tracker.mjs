@@ -147,7 +147,8 @@ export function buildExtendedTrackerContext(state, { isGM = false, minimized = f
 
   const stages = events.map((evt, index) => {
     const { outcome, icon } = stageOutcome(evt, verdictsHidden);
-    const total = finite(evt?.total);
+    // Hidden verdicts hide the totals too: they would bracket the secret DC.
+    const total = verdictsHidden ? null : finite(evt?.total);
     return {
       key: evt?.id ?? `stage-${index}`,
       number: index + 1,

@@ -72,9 +72,11 @@ function opposed(manager, extra = {}) {
   });
 }
 
+// Like the real clients, intents name the round they were aimed at (required in Opposed mode).
 const roll = (manager, s, participantId, attemptId = null) =>
-  manager.submitRoll({ sessionId: s.sessionId, participantId, attemptId, userId: "u1" });
-const gm = (manager, s, action, extra = {}) => manager.gmAction({ sessionId: s.sessionId, action, ...extra });
+  manager.submitRoll({ sessionId: s.sessionId, participantId, attemptId, userId: "u1", options: { opposedRound: s.opposedRound } });
+const gm = (manager, s, action, extra = {}) =>
+  manager.gmAction({ sessionId: s.sessionId, action, ...extra, options: { opposedRound: s.opposedRound, ...extra.options } });
 
 async function tie(manager, s) {
   await roll(manager, s, "a");

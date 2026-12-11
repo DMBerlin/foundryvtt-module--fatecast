@@ -9,6 +9,7 @@ import {
 } from "../constants.mjs";
 import { calculateHelpBonus, extractNatural } from "../t20/rules.mjs";
 import { SESSION_EVENTS, isParticipantRollable, isSessionTerminal } from "../session.mjs";
+import { describeOpposedSession, opposedResultOf, opposedSideOf, parseOpposedRound } from "../opposed.mjs";
 import { gmAction, requestRoll } from "../socket.mjs";
 import { localizeError } from "../errors.mjs";
 import { userOwnsParticipant } from "../ownership.mjs";
@@ -291,6 +292,8 @@ function normalizeVisual(evt, { fallbackHelp = 0, session = null } = {}) {
 function freshState(sessionId = null) {
   return {
     sessionId,
+    /** Last Opposed round seen, to drop the previous round's dice when a tiebreaker round opens. */
+    opposedRound: null,
     minimized: false,
     seq: 0,
     /** Bumped whenever every in-flight visual must be invalidated (stage change, close, replacement). */
@@ -426,10 +429,23 @@ function rollModeMedal(rollMode) {
   return { key: "mode", cls: `is-mode is-mode-${rollMode}`, icon: entry.icon, label: L(entry.label), valueText: "" };
 }
 
+/** Opposed verdict per side once both results are on stage. */
+function opposedVerdict(result) {
+  if (result === "winner") return { key: "opposedWin", cue: "success", cls: "is-success", label: L("FATECAST.Opposed.Winner") };
+  if (result === "loser") return { key: "opposedLoss", cue: "failure", cls: "is-failure", label: L("FATECAST.Opposed.Loser") };
+  if (result === "tie") return { key: "opposedTie", cue: "recorded", cls: "is-recorded", label: L("FATECAST.Verdict.Tie") };
+  return null;
+}
+
 function buildView(session, st) {
   const gm = isGM();
   const mode = session.mode ?? CHECK_MODES.INDIVIDUAL;
-  const participants = Array.isArray(session.participants) ? session.participants : [];
+  const opposedState = describeOpposedSession(session);
+  const rawParticipants = Array.isArray(session.participants) ? session.participants : [];
+  // Opposed: Side A always renders first, then Side B (the VS badge sits between them).
+  const participants = opposedState
+    ? [...rawParticipants].sort((a, b) => (opposedSideOf(opposedState, a.id) ?? "z").localeCompare(opposedSideOf(opposedState, b.id) ?? "z"))
+    : rawParticipants;
   const secret = Boolean(session.hiddenDc) && !gm;
   const dc = secret ? null : num(session.dc);
   const neutral = secret || dc === null;
@@ -507,11 +523,45 @@ function buildView(session, st) {
       canGm: gm && isPending(p) && isParticipantRollable(session, p),
       pending: isPending(p),
       landing: revealed && st.landing.has(p.id),
+      side: opposedSideOf(opposedState, p.id),
+      opposedCls: "",
     };
   };
 
   const cards = layout === "hero" ? [] : (layout === "help" ? helpers : participants).map((p) => cardFor(p));
   const helperCards = isHelpMode ? helpers.map((p) => cardFor(p)) : [];
+
+  let opposed = null;
+  if (opposedState) {
+    // The winner is only announced once both dice are on stage (no spoiler mid-animation).
+    const onStage = cards.length > 0 && cards.every((c) => c.revealed || isSkipped(participants.find((p) => p.id === c.id)));
+    const announce = opposedState.decided && onStage;
+    for (const [index, card] of cards.entries()) {
+      card.sideLabel = L(card.side === "b" ? "FATECAST.Opposed.SideB" : "FATECAST.Opposed.SideA");
+      card.vsAfter = index === 0 && cards.length > 1;
+      const result = announce ? opposedResultOf(opposedState, card.id) : null;
+      card.opposedCls = result ? `is-opposed-${result}` : "";
+      if (result) {
+        card.verdict = opposedVerdict(result);
+        card.cue = card.verdict.cue;
+      }
+    }
+    const winnerCard = cards.find((c) => c.id === opposedState.winnerId) ?? null;
+    let resultText = "";
+    if (announce) {
+      resultText = opposedState.winner === "tie"
+        ? L("FATECAST.Opposed.TieResult")
+        : F("FATECAST.Opposed.WinnerResult", { name: winnerCard?.name ?? "" });
+    }
+    opposed = {
+      roundText: F("FATECAST.Opposed.Round", { round: opposedState.round }),
+      vsLabel: L("FATECAST.Opposed.Vs"),
+      awaitingTiebreaker: opposedState.awaitingTiebreaker && onStage,
+      tieNotice: L("FATECAST.Opposed.TieNotice"),
+      resultText,
+      reasonText: announce && opposedState.reasonKey ? L(opposedState.reasonKey) : "",
+    };
+  }
 
   const contributions = new Map(helpers.map((h) => [h.id, helperContribution(h) ?? 0]));
   const revealedHelp = helperCards.reduce((sum, c) => sum + (c.revealed ? contributions.get(c.id) : 0), 0);
@@ -602,7 +652,9 @@ function buildView(session, st) {
     title,
     checkLabel: session.title && checkLabel ? checkLabel : "",
     modeLabel: L(MODE_LABELS[mode] ?? MODE_LABELS[CHECK_MODES.INDIVIDUAL]),
-    phaseLabel: isHelpMode ? L(helpPhase1 ? "FATECAST.Popup.Help.Phase1" : "FATECAST.Popup.Help.Phase2") : "",
+    phaseLabel: isHelpMode
+      ? L(helpPhase1 ? "FATECAST.Popup.Help.Phase1" : "FATECAST.Popup.Help.Phase2")
+      : (opposed?.roundText ?? ""),
     progressText,
     minimized: st.minimized,
     toggleLabel: L(st.minimized ? "FATECAST.Popup.Restore" : "FATECAST.Popup.Minimize"),
@@ -626,6 +678,10 @@ function buildView(session, st) {
     helpDcText: F("FATECAST.Popup.Help.HelperDc", { dc: HELP_BASE_DC }),
     leader: layout === "help" && leader ? { name: leader.name ?? "", img: portraitOf(leader), modifierText: signed(modifierOf(leader)) } : null,
     noHelpers: layout === "help" && helpers.length === 0,
+    opposed,
+    isOpposed: Boolean(opposed),
+    // Stamped on every control so a click always names the round it was rendered for.
+    opposedRound: opposedState?.round ?? "",
   };
 
   let waitingText;
@@ -640,6 +696,10 @@ function buildView(session, st) {
     canRollFor: focusActionable,
     showAdvance: helpPhase1,
     helpersDone: helpPhase1 && helpers.every((h) => !isPending(h)),
+    showOpposedTiebreak: Boolean(opposedState?.awaitingTiebreaker),
+    opposedRound: opposedState?.round ?? null,
+    sideAName: opposedState ? (participants.find((p) => p.id === opposedState.sideAId)?.name ?? "") : "",
+    sideBName: opposedState ? (participants.find((p) => p.id === opposedState.sideBId)?.name ?? "") : "",
   };
 
   const landingIds = [...(hero?.landing ? [hero.id] : []), ...cards.filter((c) => c.landing).map((c) => c.id)];
@@ -693,6 +753,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       gmSkip: FatecastRollPopup.#onGmSkip,
       gmRollFor: FatecastRollPopup.#onGmRollFor,
       gmAdvanceHelp: FatecastRollPopup.#onGmAdvanceHelp,
+      gmNextOpposedRound: FatecastRollPopup.#onGmNextOpposedRound,
+      gmResolveOpposedTie: FatecastRollPopup.#onGmResolveOpposedTie,
       gmCloseAll: FatecastRollPopup.#onGmCloseAll,
     },
   };
@@ -980,6 +1042,18 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     st.lastPhase = projected.phase ?? null;
 
     const participants = Array.isArray(projected.participants) ? projected.participants : [];
+    // A new opposed round resets both sides: forget the previous round's dice on stage.
+    if (projected.mode === CHECK_MODES.OPPOSED) {
+      const round = num(projected.opposedRound);
+      if (st.opposedRound != null && round !== st.opposedRound) {
+        for (const p of participants) {
+          if (num(p.total) !== null) continue;
+          st.lastVisual.delete(p.id);
+          st.revealed.delete(p.id);
+        }
+      }
+      st.opposedRound = round;
+    }
     if (st.submitting) {
       const submitted = participants.find((p) => p.id === st.submitting);
       if (!submitted || !isPending(submitted)) this.#clearSubmitting();
@@ -1429,9 +1503,12 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
 
   /* ---------- Actions ---------- */
 
-  async submitRoll(participantId) {
+  /** `opposedRound`: the round stamped on the clicked control (defaults to the rendered round). */
+  async submitRoll(participantId, { opposedRound = null } = {}) {
     const st = this.fcState;
     if (this.#closed || st.disposed) return;
+    // Captured before any await: a newer round arriving meanwhile must not retarget this intent.
+    const roundOption = this.#opposedRoundOption(opposedRound);
     const participant = this.#participant(participantId);
     if (!participant || !canUserRoll(participant, this.session) || st.submitting || st.animating.has(participantId)) return;
     unlockAudio();
@@ -1441,7 +1518,13 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     let failure = null;
     try {
       // Intent only: bonus and roll mode are GM-defined on the session and enforced by the GM.
-      const response = await requestRoll({ sessionId: st.sessionId, participantId, attemptId: foundry.utils.randomID() });
+      const response = await requestRoll({
+        sessionId: st.sessionId,
+        participantId,
+        attemptId: foundry.utils.randomID(),
+        // Opposed: the GM refuses a roll aimed at a round that already moved on.
+        ...roundOption,
+      });
       if (response && response.ok === false) failure = response.error ?? "rejected";
     } catch (err) {
       failure = err;
@@ -1465,10 +1548,21 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     }, SUBMIT_SAFETY_MS);
   }
 
-  async sendGmAction(action, participantId, target = null) {
+  /**
+   * `{ opposedRound }` for Opposed sessions, `{}` otherwise: the round stamped on the clicked
+   * control when valid, else the currently rendered round. Call it before any await.
+   */
+  #opposedRoundOption(stamped = null) {
+    if (this.session?.mode !== CHECK_MODES.OPPOSED) return {};
+    const round = parseOpposedRound(stamped) ?? parseOpposedRound(this.session.opposedRound);
+    return round ? { opposedRound: round } : {};
+  }
+
+  async sendGmAction(action, participantId, target = null, extra = {}) {
     const st = this.fcState;
     if (!isGM() || !st.sessionId || this.#closed) return;
-    const key = `${action}:${participantId ?? ""}`;
+    const roundOption = this.#opposedRoundOption(target?.dataset?.opposedRound);
+    const key = `${action}:${participantId ?? ""}:${extra?.winner ?? ""}`;
     if (st.gmPending.has(key)) return;
     st.gmPending.add(key);
     const button = target && "disabled" in target ? target : null;
@@ -1480,6 +1574,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
         participantId: participantId || undefined,
         // Rolling on behalf of a PC is an explicit GM decision, so it may override trained-only.
         ...(action === "rollFor" ? { attemptId: foundry.utils.randomID(), allowUntrainedOverride: true } : {}),
+        ...roundOption,
+        ...extra,
       });
       if (response && response.ok === false) {
         console.warn(`${MODULE_ID} | GM action "${action}" rejected`, response.error ?? response);
@@ -1496,7 +1592,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
 
   static async #onRoll(event, target) {
     const participantId = target?.dataset?.participantId || this.#view?.focusId;
-    if (participantId) await this.submitRoll(participantId);
+    if (participantId) await this.submitRoll(participantId, { opposedRound: target?.dataset?.opposedRound });
   }
 
   static async #onToggleMinimize() {
@@ -1525,6 +1621,16 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
 
   static async #onGmAdvanceHelp(event, target) {
     await this.sendGmAction("advanceHelp", null, target);
+  }
+
+  static async #onGmNextOpposedRound(event, target) {
+    await this.sendGmAction("nextOpposedRound", null, target);
+  }
+
+  static async #onGmResolveOpposedTie(event, target) {
+    const winner = target?.dataset?.winner;
+    if (!["a", "b", "tie"].includes(winner)) return;
+    await this.sendGmAction("resolveOpposedTie", null, target, { winner });
   }
 
   static async #onGmCloseAll(event, target) {

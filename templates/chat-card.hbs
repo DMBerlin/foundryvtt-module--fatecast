@@ -1,10 +1,14 @@
-<section class="fatecast-chat-card fc-state-{{state}}" data-session-id="{{sessionId}}" data-hidden-dc="{{hiddenDc}}">
+<section class="fatecast-chat-card fc-state-{{state}}" data-session-id="{{sessionId}}" data-hidden-dc="{{hiddenDc}}"{{#if opposed}} data-opposed-round="{{opposed.round}}"{{/if}}>
   <header class="fc-card-header">
     <h3 class="fc-card-title">{{title}}</h3>
     <div class="fc-card-meta">
       {{#if checkLabel}}<span class="fc-card-check"><i class="fa-solid fa-dice-d20" inert></i> {{checkLabel}}</span>{{/if}}
       {{#if modeLabel}}<span class="fc-badge fc-badge--mode">{{localize modeLabel}}</span>{{/if}}
+      {{#if opposed}}
+      <span class="fc-badge fc-badge--round"><i class="fa-solid fa-scale-balanced" inert></i> {{opposed.roundText}}</span>
+      {{else}}
       <span class="fc-badge fc-badge--dc fc-dc-{{dcBadge.css}}">{{dcBadge.text}}</span>
+      {{/if}}
       {{#each modifierBadges}}
       <span class="fc-badge fc-badge--modifier fc-badge--{{css}}">{{label}}{{#if value}} {{value}}{{/if}}</span>
       {{/each}}
@@ -12,9 +16,9 @@
     {{#if hiddenDc}}<p class="fc-gm-only fc-gm-hint" hidden><i class="fa-solid fa-eye-slash" inert></i> {{localize "FATECAST.Chat.DC.HiddenGMHint"}}</p>{{/if}}
   </header>
 
-  <ol class="fc-card-participants">
+  <ol class="fc-card-participants{{#if isOpposed}} fc-card-participants--opposed{{/if}}">
     {{#each participants}}
-    <li class="fc-row fc-row--{{state}}" data-participant-id="{{id}}" data-actor-uuid="{{actorUuid}}" data-token-uuid="{{tokenUuid}}" data-can-roll="{{canRoll}}">
+    <li class="fc-row fc-row--{{state}}{{#if side}} fc-row--side-{{side}}{{/if}}{{#if opposedResult}} is-opposed-{{opposedResult}}{{/if}}" data-participant-id="{{id}}" data-actor-uuid="{{actorUuid}}" data-token-uuid="{{tokenUuid}}" data-can-roll="{{canRoll}}">
       <div class="fc-row-main">
         <img class="fc-row-img" src="{{img}}" alt="" loading="lazy">
         <span class="fc-row-name">{{name}}</span>
@@ -44,8 +48,28 @@
       </div>
       {{/if}}
     </li>
+    {{#if vsAfter}}<li class="fc-vs" aria-hidden="true"><span>{{localize "FATECAST.Opposed.Vs"}}</span></li>{{/if}}
     {{/each}}
   </ol>
+
+  {{#if opposed}}
+  <div class="fc-card-opposed{{#if opposed.awaitingTiebreaker}} is-tiebreaker{{/if}}">
+    {{#if opposed.awaitingTiebreaker}}
+    <span class="fc-opposed-notice"><i class="fa-solid fa-equals" inert></i> {{localize "FATECAST.Opposed.TieNotice"}}</span>
+    {{else if opposed.resultText}}
+    <span class="fc-opposed-result"><i class="fa-solid fa-trophy" inert></i> {{opposed.resultText}}</span>
+    {{#if opposed.reasonText}}<small class="fc-opposed-reason">{{opposed.reasonText}}</small>{{/if}}
+    {{/if}}
+    {{#if canResolveOpposedTie}}
+    <div class="fc-gm-only fc-opposed-actions" hidden>
+      <button type="button" class="fc-btn fc-btn--roll" data-fc-action="nextOpposedRound"><i class="fa-solid fa-rotate" inert></i> {{localize "FATECAST.Opposed.NextRound"}}</button>
+      <button type="button" class="fc-btn fc-btn--ghost" data-fc-action="resolveOpposedTie" data-winner="a" data-tooltip="{{localize "FATECAST.Opposed.ResolveTie"}}"><i class="fa-solid fa-trophy" inert></i> {{opposed.sideAName}}</button>
+      <button type="button" class="fc-btn fc-btn--ghost" data-fc-action="resolveOpposedTie" data-winner="b" data-tooltip="{{localize "FATECAST.Opposed.ResolveTie"}}"><i class="fa-solid fa-trophy" inert></i> {{opposed.sideBName}}</button>
+      <button type="button" class="fc-btn fc-btn--ghost" data-fc-action="resolveOpposedTie" data-winner="tie" data-tooltip="{{localize "FATECAST.Opposed.ResolveTie"}}"><i class="fa-solid fa-equals" inert></i> {{localize "FATECAST.Verdict.Tie"}}</button>
+    </div>
+    {{/if}}
+  </div>
+  {{/if}}
 
   {{#if groupSummary}}
   <div class="fc-card-group">

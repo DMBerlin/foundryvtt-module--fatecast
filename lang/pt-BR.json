@@ -116,7 +116,10 @@
         "PersonalPopupHint": "Cada jogador recebe seu próprio Popup cinematográfico; acompanhe todos os resultados no Chat.",
         "NoCanvasSelection": "Nenhum token selecionado no canvas.",
         "NoConnectedPCs": "Nenhum PJ de jogador conectado.",
-        "Vanished": "Alguns alvos selecionados não estão mais na cena: {names}. Revise a seleção e envie novamente."
+        "Vanished": "Alguns alvos selecionados não estão mais na cena: {names}. Revise a seleção e envie novamente.",
+        "SideA": "Lado A",
+        "SideB": "Lado B",
+        "OpposedHint": "Escolha 1 alvo para o Lado A e 1 alvo para o Lado B."
       },
       "Preview": {
         "Untrained": "Não treinado",
@@ -130,18 +133,37 @@
         "NoHelpers": "Escolha ao menos 1 Ajudante.",
         "InvalidSkill": "A perícia escolhida não está disponível.",
         "InvalidAttribute": "O atributo escolhido não está disponível.",
-        "InvalidDC": "A CD deve ser um número inteiro (ou vazia para teste aberto)."
+        "InvalidDC": "A CD deve ser um número inteiro (ou vazia para teste aberto).",
+        "NoSideA": "Escolha o alvo do Lado A.",
+        "NoSideB": "Escolha o alvo do Lado B.",
+        "SameSide": "O mesmo alvo não pode estar nos dois lados."
       },
       "Submit": {
         "Popup": "Solicitar (Popup)",
         "Chat": "Solicitar no Chat",
-        "Sending": "Enviando…"
+        "Sending": "Enviando…",
+        "Extended": "Iniciar Teste Estendido"
       },
       "Errors": {
         "GMOnly": "Apenas o Mestre pode abrir o Solicitador do Fatecast.",
         "StartFailed": "Falha ao iniciar o teste: {error}",
         "Unavailable": "Teste indisponível para: {names}. Eles não poderão rolar.",
         "UntrainedBlocked": "Não treinados (perícia exige treinamento): {names}."
+      },
+      "Extended": {
+        "Intro": "Crie o painel do Teste Estendido. A cada etapa, escolha os alvos e a perícia em \"Próxima Etapa\".",
+        "TargetSuccesses": "Sucessos necessários",
+        "MaxFailures": "Falhas permitidas",
+        "GoalsHint": "O teste termina ao atingir os sucessos necessários ou ao esgotar as falhas permitidas.",
+        "TargetsPerStage": "Os alvos são escolhidos a cada etapa do Teste Estendido.",
+        "LinkedTitle": "Etapa de Teste Estendido",
+        "LinkedHint": "Os resultados desta rolagem serão registrados automaticamente no Teste Estendido ativo.",
+        "Unlink": "Desvincular",
+        "UnlinkHint": "Enviar como teste avulso, sem registrar no Teste Estendido.",
+        "HiddenDcLocked": "Vinculado a um Teste Estendido com CD oculta: desvincule para revelar a CD."
+      },
+      "Opposed": {
+        "NoDcHint": "Testes opostos não usam CD: vence o maior total."
       }
     },
     "Chat": {
@@ -165,7 +187,9 @@
       },
       "Role": {
         "Leader": "Líder",
-        "Helper": "Ajudante"
+        "Helper": "Ajudante",
+        "SideA": "Lado A",
+        "SideB": "Lado B"
       },
       "Natural": "Natural",
       "Margin": "Margem {margin}",
@@ -285,6 +309,8 @@
       "ParticipantNotPending": "Este participante já rolou ou foi pulado.",
       "WrongPhase": "Ação indisponível nesta fase do teste.",
       "RollUnavailable": "Não foi possível rolar este teste.",
+      "ExtendedNotActive": "O Teste Estendido vinculado não está mais ativo. Desvincule para enviar um teste avulso.",
+      "ExtendedPersistFailed": "Não foi possível salvar o Teste Estendido; recarregar pode perder as últimas etapas.",
       "TrainedOnlyBlocked": "Esta perícia exige treinamento; o personagem não é treinado.",
       "SkillNotFound": "Perícia não encontrada na ficha.",
       "OficioUnresolved": "Escolha um Ofício específico para este personagem.",
@@ -293,6 +319,49 @@
       "InvalidModifier": "Modificador inválido.",
       "CheckUndefined": "Nenhum teste definido.",
       "InvalidRoll": "Rolagem inválida."
+    },
+    "Opposed": {
+      "SideA": "Lado A",
+      "SideB": "Lado B",
+      "Vs": "VS",
+      "Round": "Rodada {round}",
+      "Winner": "Vencedor",
+      "Loser": "Derrotado",
+      "WinnerResult": "{name} vence o teste oposto!",
+      "TieResult": "Empate declarado pelo Mestre.",
+      "TieNotice": "Empate técnico! Rolem novamente para desempatar.",
+      "NextRound": "Próxima Rodada",
+      "ResolveTie": "Decidir o empate manualmente",
+      "Reason": {
+        "Total": "Maior total.",
+        "ModifierTiebreaker": "Desempate pelo maior modificador.",
+        "RerollRequired": "Empate técnico: nova rodada necessária.",
+        "OpponentSkipped": "O oponente não rolou.",
+        "BothSkipped": "Nenhum dos lados rolou.",
+        "GmOverride": "Decidido pelo Mestre."
+      }
+    },
+    "Extended": {
+      "Badge": "Teste Estendido",
+      "Successes": "Sucessos",
+      "Failures": "Falhas",
+      "Summary": "Sucessos {successes}/{target} · Falhas {failures}/{max}",
+      "History": "Etapas",
+      "NoStages": "Nenhuma etapa registrada.",
+      "Stage": "Etapa {n}",
+      "InProgress": "Em andamento",
+      "Succeeded": "Teste estendido bem-sucedido!",
+      "Failed": "Teste estendido fracassado.",
+      "Cancelled": "Teste estendido cancelado.",
+      "NextStage": "Próxima Etapa",
+      "Undo": "Desfazer",
+      "Close": "Encerrar",
+      "Expand": "Expandir",
+      "HiddenSummary": "Etapas: {stages} · CD Oculta",
+      "HiddenProgress": "Progresso oculto pelo Mestre · {stages} etapa(s) registrada(s)",
+      "Errors": {
+        "ActionFailed": "Falha no Teste Estendido: {error}"
+      }
     }
   }
 }

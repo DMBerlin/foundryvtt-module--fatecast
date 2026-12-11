@@ -13,6 +13,7 @@ import {
   SETTINGS,
 } from "./constants.mjs";
 import { isParticipantRollable } from "./session.mjs";
+import { describeOpposedSession, opposedResultOf, opposedSideOf } from "./opposed.mjs";
 import { projectSessionForAudience } from "./t20/rules.mjs";
 
 const TEMPLATE = `modules/${MODULE_ID}/templates/chat-card.hbs`;
@@ -36,6 +37,15 @@ const MODE_LABELS = Object.freeze({
 const ROLE_LABELS = Object.freeze({
   leader: "FATECAST.Chat.Role.Leader",
   helper: "FATECAST.Chat.Role.Helper",
+  [PARTICIPANT_ROLES.SIDE_A]: "FATECAST.Chat.Role.SideA",
+  [PARTICIPANT_ROLES.SIDE_B]: "FATECAST.Chat.Role.SideB",
+});
+
+/** Opposed per-side verdicts; an opposed check never carries a DC, so these are always public. */
+const OPPOSED_VERDICTS = Object.freeze({
+  winner: { label: "FATECAST.Opposed.Winner", css: "success" },
+  loser: { label: "FATECAST.Opposed.Loser", css: "failure" },
+  tie: { label: "FATECAST.Verdict.Tie", css: "recorded" },
 });
 
 /** Authoritative lifecycle phases (never verdicts) may be persisted publicly; anything else is dropped. */
@@ -43,6 +53,7 @@ const PUBLIC_PHASES = new Set(Object.values(SESSION_PHASES));
 const CANCEL_LOCK = "__cancel__";
 const CLOSE_LOCK = "__close__";
 const ADVANCE_HELP_LOCK = "__advanceHelp__";
+const OPPOSED_LOCK = "__opposed__";
 /** Most recent Fatecast cards checked on GM `ready` for sessions that died with a GM reload. */
 const ORPHAN_SCAN_LIMIT = 50;
 /** Upper bound of chat messages walked backwards to find those cards. */
@@ -116,6 +127,8 @@ function participantState(p) {
 function sessionState(session, participants) {
   if (session.cancelled || session.phase === SESSION_PHASES.CANCELLED) return "cancelled";
   if (session.phase === SESSION_PHASES.RESOLVED) return "completed";
+  // Opposed technical tie: every side rolled, but the GM still has to open a new round or decide.
+  if (session.phase === SESSION_PHASES.AWAITING_TIEBREAKER && !session.closed && !session.superseded) return "active";
   if (participants.length && participants.every((p) => p.state !== "pending")) return "completed";
   if (session.superseded) return "superseded";
   if (session.closed) return "closed";
@@ -145,6 +158,22 @@ function buildPublicView(gmSession) {
   projected.cancelled = Boolean(gmSession.cancelled);
   projected.closed = Boolean(gmSession.closed);
   projected.superseded = Boolean(gmSession.superseded);
+  projected.extendedId = typeof gmSession.extendedId === "string" && gmSession.extendedId ? gmSession.extendedId : null;
+  if (gmSession.mode === CHECK_MODES.OPPOSED) {
+    // Opposed checks have no DC: round, winner and reason are public information.
+    const outcome = gmSession.opposedOutcome;
+    projected.opposedRound = Number.isSafeInteger(gmSession.opposedRound) ? gmSession.opposedRound : 1;
+    projected.opposedOutcome =
+      outcome && typeof outcome === "object"
+        ? {
+            winner: outcome.winner ?? null,
+            winnerParticipantId: outcome.winnerParticipantId ?? null,
+            reason: outcome.reason ?? null,
+            margin: finiteOrNull(outcome.margin),
+            round: finiteOrNull(outcome.round),
+          }
+        : null;
+  }
   const isHelp = gmSession.mode === CHECK_MODES.HELP;
   // Help contributions are judged against the public CD 10, so they are never secret.
   const helpBonusTotal = isHelp ? accumulatedHelpBonus(gmSession) : null;
@@ -195,6 +224,18 @@ function buildCardContext(view) {
     row.verdict = verdictFor(row, hiddenDc);
     return row;
   });
+  const opposedState = describeOpposedSession(view);
+  if (opposedState) {
+    // Side A first, then Side B; each side shows winner/loser only once the round is decided.
+    participants.sort((a, b) => (opposedSideOf(opposedState, a.id) ?? "z").localeCompare(opposedSideOf(opposedState, b.id) ?? "z"));
+    for (const [index, row] of participants.entries()) {
+      const result = opposedResultOf(opposedState, row.id);
+      row.side = opposedSideOf(opposedState, row.id);
+      row.opposedResult = result;
+      row.vsAfter = index === 0 && participants.length > 1;
+      if (result) row.verdict = row.isRolled || result === "winner" ? OPPOSED_VERDICTS[result] : row.verdict;
+    }
+  }
   const state = sessionState(view, participants);
   const isActive = state === "active";
   const awaitingHelpers = view.mode === CHECK_MODES.HELP && view.phase === SESSION_PHASES.AWAITING_HELPERS;
@@ -211,6 +252,24 @@ function buildCardContext(view) {
   else dcBadge = { text: game.i18n.format("FATECAST.Chat.DC.Value", { dc: view.dc }), css: "value" };
 
   const groupSummary = hiddenDc ? null : groupSummaryView(view.groupSummary, view.groupCriterion);
+  let opposed = null;
+  if (opposedState) {
+    const winnerRow = participants.find((p) => p.id === opposedState.winnerId) ?? null;
+    opposed = {
+      round: opposedState.round,
+      roundText: game.i18n.format("FATECAST.Opposed.Round", { round: opposedState.round }),
+      awaitingTiebreaker: opposedState.awaitingTiebreaker,
+      resultText: !opposedState.decided
+        ? null
+        : opposedState.winner === "tie"
+          ? game.i18n.localize("FATECAST.Opposed.TieResult")
+          : game.i18n.format("FATECAST.Opposed.WinnerResult", { name: winnerRow?.name ?? "" }),
+      reasonText: opposedState.decided && opposedState.reasonKey ? game.i18n.localize(opposedState.reasonKey) : null,
+      sideAName: participants.find((p) => p.id === opposedState.sideAId)?.name ?? "",
+      sideBName: participants.find((p) => p.id === opposedState.sideBId)?.name ?? "",
+    };
+  }
+
   const helpSummary =
     view.mode === CHECK_MODES.HELP
       ? { total: signed(finiteOrNull(view.helpBonusTotal) ?? 0), frozen: Boolean(view.helpFrozen) }
@@ -244,6 +303,10 @@ function buildCardContext(view) {
     participants,
     groupSummary,
     helpSummary,
+    opposed,
+    isOpposed: Boolean(opposed),
+    // GM-only tiebreaker actions (technical tie: new round or manual decision).
+    canResolveOpposedTie: isActive && Boolean(opposed?.awaitingTiebreaker),
     // GM-only "lock help and advance" while helpers are still pending.
     canAdvanceHelp: isActive && awaitingHelpers,
     state,
@@ -400,12 +463,19 @@ function applyCardState(card, sessionId) {
       if (el.matches("[data-fc-action]")) el.classList.toggle("is-busy", locked);
     }
   }
-  for (const [action, lock] of [["cancel", CANCEL_LOCK], ["close", CLOSE_LOCK], ["advanceHelp", ADVANCE_HELP_LOCK]]) {
-    const button = card.querySelector(`[data-fc-action='${action}']`);
-    if (!button) continue;
+  const cardActions = [
+    ["cancel", CANCEL_LOCK],
+    ["close", CLOSE_LOCK],
+    ["advanceHelp", ADVANCE_HELP_LOCK],
+    ["nextOpposedRound", OPPOSED_LOCK],
+    ["resolveOpposedTie", OPPOSED_LOCK],
+  ];
+  for (const [action, lock] of cardActions) {
     const locked = inFlight.has(lockKey(sessionId, lock));
-    button.disabled = locked || !isGM;
-    button.classList.toggle("is-busy", locked);
+    for (const button of card.querySelectorAll(`[data-fc-action='${action}']`)) {
+      button.disabled = locked || !isGM;
+      button.classList.toggle("is-busy", locked);
+    }
   }
 }
 
@@ -489,13 +559,16 @@ function onCardClick(event) {
   const action = button.dataset.fcAction;
   const row = button.closest("[data-participant-id]");
   const participantId = row?.dataset.participantId ?? null;
+  const cardRound = Number(card.dataset.opposedRound);
+  // Opposed cards pin the round they render, so a stale click never lands on a newer round.
+  const roundOption = Number.isSafeInteger(cardRound) && cardRound >= 1 ? { opposedRound: cardRound } : {};
 
   switch (action) {
     case "roll": {
       if (!participantId || !rowPermitted(row)) return;
       // Roll parameters are GM-defined on the session; the player only sends intent.
       return runLocked(sessionId, lockKey(sessionId, participantId), async () =>
-        warnIfRejected(await requestRoll({ sessionId, participantId })),
+        warnIfRejected(await requestRoll({ sessionId, participantId, ...roundOption })),
       );
     }
     case "skip":
@@ -509,6 +582,7 @@ function onCardClick(event) {
             participantId,
             // Rolling on behalf of a PC is an explicit GM decision, so it may override trained-only.
             ...(action === "rollFor" ? { attemptId: foundry.utils.randomID(), allowUntrainedOverride: true } : {}),
+            ...roundOption,
           }),
         ),
       );
@@ -524,6 +598,24 @@ function onCardClick(event) {
       if (!game.user?.isGM) return;
       return runLocked(sessionId, lockKey(sessionId, ADVANCE_HELP_LOCK), async () =>
         warnIfRejected(await gmAction({ sessionId, action: "advanceHelp", participantId: null })),
+      );
+    }
+    case "nextOpposedRound":
+    case "resolveOpposedTie": {
+      if (!game.user?.isGM) return;
+      const winner = button.dataset.winner;
+      if (action === "resolveOpposedTie" && !["a", "b", "tie"].includes(winner)) return;
+      return runLocked(sessionId, lockKey(sessionId, OPPOSED_LOCK), async () =>
+        warnIfRejected(
+          await gmAction({
+            sessionId,
+            action,
+            participantId: null,
+            // The GM rejects a decision aimed at a round that already moved on (stale card).
+            ...roundOption,
+            ...(action === "resolveOpposedTie" ? { winner } : {}),
+          }),
+        ),
       );
     }
     case "close": {

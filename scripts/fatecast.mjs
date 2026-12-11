@@ -3,16 +3,27 @@ import { registerSettings } from "./settings.mjs";
 import * as rules from "./t20/rules.mjs";
 import * as adapter from "./t20/adapter.mjs";
 import {
+  autoRecordExtendedSession,
   broadcastResync,
+  closeExtendedCheck,
+  getActiveExtended,
   getActiveSession,
   getLatestSession,
   getSessionManager,
   gmAction,
+  hydrateExtendedFromFlag,
   initTransport,
+  onExtendedEvent,
   requestRoll,
+  startExtendedCheck,
   startSession,
+  syncActiveExtended,
+  undoExtendedStage,
 } from "./socket.mjs";
 import { openRequester } from "./apps/requester.mjs";
+import { closeExtendedTracker, syncExtendedTracker } from "./apps/extended-tracker.mjs";
+import { parseFatecastTag, registerFatecastEnricher } from "./enricher.mjs";
+import { localizeError } from "./errors.mjs";
 import { closeOrphanSessionCards, initChatHooks, publishSessionCard, updateSessionCard } from "./chat.mjs";
 import { closePopup, ownsParticipant, playRollVisual, syncPopupSession } from "./apps/roll-popup.mjs";
 import { shouldPlayDsnFallback } from "./apps/popup-audience.mjs";
@@ -51,13 +62,60 @@ function publishChatCard(sessionId, eventType) {
   write(gmView).catch((err) => console.error(`${MODULE_ID} | chat card write failed`, err));
 }
 
+// A resolved stage of an Extended Check feeds the tracker from the GM's authoritative verdicts
+// (never from the incoming payload); the transport dedupes by (sessionId, actorUuid).
+function recordExtendedStages(sessionId) {
+  const manager = getSessionManager();
+  const authoritative = manager.getSession(sessionId);
+  if (!authoritative?.extendedId) return;
+  autoRecordExtendedSession(manager.projectFor(authoritative, { isGM: true })).catch(notifyExtendedError);
+}
+
+function notifyExtendedError(err) {
+  console.error(`${MODULE_ID} | extended check action failed`, err);
+  ui.notifications?.error?.(game.i18n.format("FATECAST.Extended.Errors.ActionFailed", { error: localizeError(err) }));
+}
+
+const extendedTrackerHandlers = Object.freeze({
+  onRequestNextStage: (ext) => {
+    if (!isActiveGMUser() || !ext) return;
+    openRequester({
+      mode: "individual",
+      dc: ext.dc ?? null,
+      hiddenDc: Boolean(ext.hiddenDc),
+      extendedHiddenDc: Boolean(ext.hiddenDc),
+      title: ext.title ?? "",
+      extendedId: ext.extendedId,
+    });
+  },
+  onUndoLastStage: (ext) => {
+    if (!isActiveGMUser() || !ext) return;
+    undoExtendedStage(ext.extendedId).catch(notifyExtendedError);
+  },
+  onCloseExtended: (ext) => {
+    if (!isActiveGMUser()) return;
+    closeExtendedCheck(ext?.extendedId ?? null).catch(notifyExtendedError);
+  },
+});
+
+function handleExtendedUpdate(projected) {
+  if (!projected) {
+    closeExtendedTracker();
+    return;
+  }
+  syncExtendedTracker(projected, extendedTrackerHandlers);
+}
+
 async function handleSessionUpdate(session, eventType, { hydrate = false } = {}) {
   if (!session) {
     closePopup();
     return;
   }
 
-  if (isActiveGMUser()) publishChatCard(session.sessionId, eventType);
+  if (isActiveGMUser()) {
+    publishChatCard(session.sessionId, eventType);
+    if (session.extendedId) recordExtendedStages(session.sessionId);
+  }
 
   // Collected before any await so concurrent snapshots never claim the same attempt twice.
   const freshRolls = visualAttempts.collect(session, { hydrate });
@@ -97,6 +155,7 @@ async function handleSessionUpdate(session, eventType, { hydrate = false } = {})
 Hooks.once("init", () => {
   registerSettings();
   initChatHooks();
+  registerFatecastEnricher({ onActivate: (prefill) => openRequester(prefill) });
 
   game.keybindings.register(MODULE_ID, "openRequester", {
     name: "FATECAST.Controls.OpenRequester",
@@ -121,6 +180,10 @@ Hooks.once("init", () => {
       getActiveSession,
       getLatestSession,
       getSessionManager,
+      startExtendedCheck,
+      getActiveExtended,
+      closeExtendedCheck,
+      parseFatecastTag,
     });
   }
 });
@@ -146,19 +209,25 @@ Hooks.on("userConnected", (user, connected) => {
   // The active GM may have changed, and with it who gets the Requester button.
   if (game.user?.isGM) ui.controls?.render?.();
   if (!connected || isActiveGMUser()) return;
-  hydrateFromGM({ retry: true }).catch(() => {});
+  hydrateFromGM({ retry: true })
+    .then(() => syncActiveExtended())
+    .catch(() => {});
 });
 
 Hooks.once("ready", () => {
   initTransport({ onUpdate: handleSessionUpdate });
+  onExtendedEvent(handleExtendedUpdate);
 
   if (isActiveGMUser()) {
     // Sessions live only in this GM's memory: cards from before a reload can no longer be acted on.
     closeOrphanSessionCards().catch((err) => console.warn(`${MODULE_ID} | orphan card sweep failed`, err));
     // Clients that connected before this GM was ready resync against it now.
     broadcastResync();
+    // The Extended Check survives an F5 on the GM's own User flag.
+    hydrateExtendedFromFlag();
   } else {
     hydrateFromGM().catch(() => {});
+    syncActiveExtended().catch(() => {});
   }
 
   console.log(`${MODULE_ID} | Ready (Foundry ${game.version}, Tormenta20 ${game.system.version})`);

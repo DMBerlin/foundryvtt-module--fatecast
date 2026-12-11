@@ -66,7 +66,33 @@ export function validateOpposedParticipants(participants) {
       message: `Fatecast opposed: exactly one "sideA" and one "sideB" are required (received ${roles.join(", ")})`,
     };
   }
+  const [first, second] = participants;
+  if (sameTargetDocument(first, second)) {
+    return { valid: false, message: "Fatecast opposed: Side A and Side B must be different targets" };
+  }
   return { valid: true, message: null };
+}
+
+/** A positive integer opposed round from a number or a `data-opposed-round` string; else null. */
+export function parseOpposedRound(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const round = typeof value === "number" ? value : Number(String(value).trim());
+  return Number.isSafeInteger(round) && round >= 1 ? round : null;
+}
+
+const uuidOf = (value) => (typeof value === "string" && value.trim() ? value.trim() : null);
+
+/**
+ * Whether two participants point at the same canonical target document: the same token, or the
+ * same actor when either side has no token (two unlinked tokens of one actor stay distinct).
+ */
+export function sameTargetDocument(a, b) {
+  const tokenA = uuidOf(a?.tokenUuid);
+  const tokenB = uuidOf(b?.tokenUuid);
+  if (tokenA && tokenB) return tokenA === tokenB;
+  const actorA = uuidOf(a?.actorUuid);
+  const actorB = uuidOf(b?.actorUuid);
+  return Boolean(actorA && actorB && actorA === actorB);
 }
 
 export function isTiebreakerRound(session) {
@@ -153,4 +179,57 @@ export function resolveManualOpposedTie({ winner, sideA, sideB, round } = {}) {
     sideA: summarizeSide(sideA),
     sideB: summarizeSide(sideB),
   };
+}
+
+/** i18n keys explaining how an opposed round was decided. */
+export const OPPOSED_REASON_KEYS = Object.freeze({
+  [OPPOSED_REASONS.TOTAL]: "FATECAST.Opposed.Reason.Total",
+  [OPPOSED_REASONS.MODIFIER_TIEBREAKER]: "FATECAST.Opposed.Reason.ModifierTiebreaker",
+  [OPPOSED_REASONS.REROLL_REQUIRED]: "FATECAST.Opposed.Reason.RerollRequired",
+  [OPPOSED_REASONS.OPPONENT_SKIPPED]: "FATECAST.Opposed.Reason.OpponentSkipped",
+  [OPPOSED_REASONS.BOTH_SKIPPED]: "FATECAST.Opposed.Reason.BothSkipped",
+  [OPPOSED_REASONS.GM_OVERRIDE]: "FATECAST.Opposed.Reason.GmOverride",
+});
+
+/**
+ * UI state of an Opposed session (shared by the Popup and the Chat card): sides, round, the
+ * decided winner (`null` while undecided or awaiting a tiebreaker) and the reason key.
+ * Returns null for any other mode.
+ */
+export function describeOpposedSession(session) {
+  if (session?.mode !== CHECK_MODES.OPPOSED) return null;
+  const { sideA, sideB } = getOpposedSides(session.participants);
+  const outcome = session.opposedOutcome && typeof session.opposedOutcome === "object" ? session.opposedOutcome : null;
+  const awaitingTiebreaker = session.phase === "awaiting_tiebreaker";
+  const decided = Boolean(outcome) && !awaitingTiebreaker && OPPOSED_WINNERS.includes(outcome.winner);
+  const winner = decided ? outcome.winner : null;
+  const round = Number.isSafeInteger(session.opposedRound) && session.opposedRound >= 1 ? session.opposedRound : 1;
+  return {
+    round,
+    sideAId: sideA?.id ?? null,
+    sideBId: sideB?.id ?? null,
+    awaitingTiebreaker,
+    decided,
+    winner,
+    winnerId: winner === "a" ? (sideA?.id ?? null) : winner === "b" ? (sideB?.id ?? null) : null,
+    reason: outcome?.reason ?? null,
+    reasonKey: outcome?.reason ? (OPPOSED_REASON_KEYS[outcome.reason] ?? null) : null,
+    margin: typeof outcome?.margin === "number" && Number.isFinite(outcome.margin) ? outcome.margin : null,
+  };
+}
+
+/** `"a"`, `"b"` or null for a participant id of a described Opposed session. */
+export function opposedSideOf(described, participantId) {
+  if (!described || !participantId) return null;
+  if (participantId === described.sideAId) return "a";
+  if (participantId === described.sideBId) return "b";
+  return null;
+}
+
+/** `"winner"`, `"loser"`, `"tie"` or null (undecided) for one side of a described Opposed session. */
+export function opposedResultOf(described, participantId) {
+  const side = opposedSideOf(described, participantId);
+  if (!side || !described.decided) return null;
+  if (described.winner === "tie") return "tie";
+  return described.winner === side ? "winner" : "loser";
 }

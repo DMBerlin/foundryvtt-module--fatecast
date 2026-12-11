@@ -176,7 +176,10 @@ export function normalizeSessionRollMode(value) {
   return key && VALID_ROLL_MODES.has(key) ? key : SESSION_ROLL_MODES.NORMAL;
 }
 
-/** Modes implemented end to end; Extended stays hidden until it ships. */
+/**
+ * Session modes. Extended is not a session mode: it is a container (see extended.mjs) whose
+ * stages are Individual sessions tagged with `extendedId`.
+ */
 export const SUPPORTED_MODES = Object.freeze([
   CHECK_MODES.INDIVIDUAL,
   CHECK_MODES.GROUP,
@@ -225,6 +228,13 @@ function checkKeysFor(participant, session) {
 
 function nonEmptyStringOr(value, fallback = null) {
   return typeof value === "string" && value ? value : fallback;
+}
+
+/** Optional Extended Check link: a trimmed non-empty string, else null. */
+export function normalizeExtendedId(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
 }
 
 function normalizeParticipant(raw, mode, index) {
@@ -387,6 +397,8 @@ export class SessionManager {
       opposedRound: isOpposed ? 1 : null,
       opposedOutcome: null,
       opposedHistory: isOpposed ? [] : null,
+      // An Opposed check compares two sides and never feeds an Extended Check.
+      extendedId: isOpposed ? null : normalizeExtendedId(config.extendedId),
       participants,
     };
 
@@ -500,6 +512,7 @@ export class SessionManager {
       opposedRound: session.opposedRound ?? null,
       opposedOutcome: deepClone(session.opposedOutcome ?? null),
       opposedHistory: deepClone(session.opposedHistory ?? null),
+      extendedId: session.extendedId ?? null,
     });
     // Tiebreaker rounds are fresh rolls: advertise the effective roll mode, never take 10.
     if (isTiebreakerRound(session) && session.rollMode === SESSION_ROLL_MODES.TAKE10) {
@@ -612,11 +625,19 @@ export class SessionManager {
     byParticipant.get(participantId).add(attemptId);
   }
 
-  // Optional stale-intent guard: an action aimed at an earlier opposed round is rejected.
-  #requireExpectedOpposedRound(session, options) {
+  // Stale-intent guard: in an Opposed check, rolls and tiebreaker decisions must name the round
+  // they were aimed at (a positive integer), and it must be the current one. `required: false`
+  // (skip) only checks a round when one is sent.
+  #requireExpectedOpposedRound(session, options, { required = true } = {}) {
     if (session.mode !== CHECK_MODES.OPPOSED) return;
     const expected = options?.opposedRound;
-    if (expected === undefined || expected === null) return;
+    if (!required && (expected === undefined || expected === null)) return;
+    if (!Number.isSafeInteger(expected) || expected < 1) {
+      throw new SessionError(
+        "WRONG_PHASE",
+        `Fatecast session: opposed intents require the current round (received ${expected}, current round is ${session.opposedRound})`,
+      );
+    }
     if (expected !== session.opposedRound) {
       throw new SessionError(
         "WRONG_PHASE",
@@ -746,7 +767,7 @@ export class SessionManager {
     const session = this.#requireSession(sessionId);
     this.#requireActive(session);
     this.#requireNotAwaitingTiebreaker(session);
-    this.#requireExpectedOpposedRound(session, options);
+    this.#requireExpectedOpposedRound(session, options, { required: false });
     const participant = this.#requirePendingParticipant(session, participantId);
     participant.status = PARTICIPANT_STATUS.SKIPPED;
     this.#advance(session);

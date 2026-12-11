@@ -1486,3 +1486,114 @@
     font-size: 2.5rem;
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Opposed check: Side A vs Side B                                     */
+/* ------------------------------------------------------------------ */
+
+.fatecast-popup .fc-grid--opposed {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  padding-top: 0.8rem;
+}
+
+.fatecast-popup .fc-vs {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border: 2px solid var(--fc-gold-hi);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.85));
+  box-shadow: var(--fc-ink-glow);
+  color: var(--fc-gold-hi);
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+
+.fatecast-popup .fc-card__side {
+  position: absolute;
+  top: -0.6rem;
+  left: 0.6rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--fc-gold-lo);
+  border-radius: 999px;
+  background: var(--fc-surface);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fc-gold-hi);
+}
+
+.fatecast-popup .fc-card--side-b .fc-card__side {
+  left: auto;
+  right: 0.6rem;
+}
+
+.fatecast-popup .fc-card.is-opposed-winner {
+  border-color: var(--fc-success);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--fc-success) 55%, transparent);
+}
+
+.fatecast-popup .fc-card.is-opposed-loser {
+  opacity: 0.72;
+  filter: saturate(0.6);
+}
+
+.fatecast-popup .fc-card.is-opposed-tie {
+  border-color: var(--fc-muted);
+}
+
+.fatecast-popup .fc-opposed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem 0.9rem;
+  padding: 0.45rem 0.75rem;
+  border: 1px solid var(--fc-gold-lo);
+  border-radius: var(--fc-radius);
+  background: rgba(0, 0, 0, 0.25);
+  font-size: 0.85rem;
+}
+
+.fatecast-popup .fc-opposed-bar.is-tiebreaker {
+  border-color: var(--fc-crit);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--fc-crit) 40%, transparent);
+}
+
+.fatecast-popup .fc-opposed-bar__round {
+  font-weight: 800;
+  color: var(--fc-gold-hi);
+}
+
+.fatecast-popup .fc-opposed-bar__notice {
+  font-weight: 700;
+  color: var(--fc-crit);
+}
+
+.fatecast-popup .fc-opposed-bar__result {
+  font-weight: 800;
+  color: var(--fc-success);
+}
+
+.fatecast-popup .fc-opposed-bar__reason {
+  color: var(--fc-muted);
+}
+
+.fatecast-popup .fc-gmbar__group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+@media (max-width: 560px) {
+  .fatecast-popup .fc-grid--opposed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fatecast-popup .fc-vs {
+    justify-self: center;
+  }
+}

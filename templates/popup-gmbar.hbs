@@ -1,15 +1,31 @@
 <section class="fc-gmbar" aria-label="{{localize "FATECAST.Popup.GM.Label"}}">
   <span class="fc-gmbar__label"><i class="fa-solid fa-crown" aria-hidden="true"></i> {{localize "FATECAST.Popup.GM.Label"}}</span>
-  <button type="button" class="fc-btn fc-btn--ghost" data-action="gmSkip" data-participant-id="{{focusId}}" {{#unless canSkip}}disabled{{/unless}}>
+  <button type="button" class="fc-btn fc-btn--ghost" data-action="gmSkip" data-opposed-round="{{opposedRound}}" data-participant-id="{{focusId}}" {{#unless canSkip}}disabled{{/unless}}>
     <i class="fa-solid fa-forward" aria-hidden="true"></i> {{localize "FATECAST.Popup.GM.Skip"}}
   </button>
-  <button type="button" class="fc-btn fc-btn--ghost" data-action="gmRollFor" data-participant-id="{{focusId}}" {{#unless canRollFor}}disabled{{/unless}}>
+  <button type="button" class="fc-btn fc-btn--ghost" data-action="gmRollFor" data-opposed-round="{{opposedRound}}" data-participant-id="{{focusId}}" {{#unless canRollFor}}disabled{{/unless}}>
     <i class="fa-solid fa-dice" aria-hidden="true"></i> {{localize "FATECAST.Popup.GM.RollFor"}}
   </button>
   {{#if showAdvance}}
   <button type="button" class="fc-btn {{#if helpersDone}}fc-btn--primary{{else}}fc-btn--ghost{{/if}}" data-action="gmAdvanceHelp">
     <i class="fa-solid fa-lock" aria-hidden="true"></i> {{localize "FATECAST.Popup.GM.AdvanceHelp"}}
   </button>
+  {{/if}}
+  {{#if showOpposedTiebreak}}
+  <button type="button" class="fc-btn fc-btn--primary" data-action="gmNextOpposedRound" data-opposed-round="{{opposedRound}}">
+    <i class="fa-solid fa-rotate" aria-hidden="true"></i> {{localize "FATECAST.Opposed.NextRound"}}
+  </button>
+  <span class="fc-gmbar__group" role="group" aria-label="{{localize "FATECAST.Opposed.ResolveTie"}}">
+    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="a" title="{{localize "FATECAST.Opposed.ResolveTie"}}">
+      <i class="fa-solid fa-trophy" aria-hidden="true"></i> {{sideAName}}
+    </button>
+    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="b" title="{{localize "FATECAST.Opposed.ResolveTie"}}">
+      <i class="fa-solid fa-trophy" aria-hidden="true"></i> {{sideBName}}
+    </button>
+    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="tie" title="{{localize "FATECAST.Opposed.ResolveTie"}}">
+      <i class="fa-solid fa-equals" aria-hidden="true"></i> {{localize "FATECAST.Verdict.Tie"}}
+    </button>
+  </span>
   {{/if}}
   <button type="button" class="fc-btn fc-btn--danger" data-action="gmCloseAll">
     <i class="fa-solid fa-xmark" aria-hidden="true"></i> {{localize "FATECAST.Popup.GM.CloseAll"}}

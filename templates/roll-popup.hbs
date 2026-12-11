@@ -4,7 +4,7 @@
     <div class="fc-hero__altar" data-fc-dsn-stage>
       <div class="fc-hero__aura" aria-hidden="true"></div>
       {{#if hero.rollable}}
-      <button type="button" class="fc-hero__die is-rollable" data-action="roll" data-participant-id="{{hero.id}}" data-fc-dice
+      <button type="button" class="fc-hero__die is-rollable" data-action="roll" data-opposed-round="{{@root.opposedRound}}" data-participant-id="{{hero.id}}" data-fc-dice
               aria-label="{{hero.ctaLabel}}" title="{{hero.ctaLabel}}" {{#unless hero.canRoll}}disabled{{/unless}}>{{{hero.d20Html}}}</button>
       {{else}}
       <div class="fc-hero__die" data-fc-dice>{{{hero.d20Html}}}</div>
@@ -18,7 +18,7 @@
 
     <div class="fc-hero__action">
       {{#if hero.rollable}}
-      <button type="button" class="fc-cta {{#if hero.busy}}is-busy{{/if}}" data-action="roll" data-participant-id="{{hero.id}}" {{#unless hero.canRoll}}disabled{{/unless}}>
+      <button type="button" class="fc-cta {{#if hero.busy}}is-busy{{/if}}" data-action="roll" data-opposed-round="{{@root.opposedRound}}" data-participant-id="{{hero.id}}" {{#unless hero.canRoll}}disabled{{/unless}}>
         <span class="fc-cta__flourish" aria-hidden="true"></span>
         <i class="fa-solid {{hero.ctaIcon}}" aria-hidden="true"></i>
         <span class="fc-cta__label">{{hero.ctaLabel}}</span>
@@ -69,6 +69,18 @@
   </ul>
   {{/if}}
 
+  {{#if opposed}}
+  <div class="fc-opposed-bar {{#if opposed.awaitingTiebreaker}}is-tiebreaker{{/if}}" role="status" aria-live="polite">
+    <span class="fc-opposed-bar__round"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i> {{opposed.roundText}}</span>
+    {{#if opposed.awaitingTiebreaker}}
+    <span class="fc-opposed-bar__notice"><i class="fa-solid fa-equals" aria-hidden="true"></i> {{opposed.tieNotice}}</span>
+    {{else if opposed.resultText}}
+    <span class="fc-opposed-bar__result"><i class="fa-solid fa-trophy" aria-hidden="true"></i> {{opposed.resultText}}</span>
+    {{#if opposed.reasonText}}<small class="fc-opposed-bar__reason">{{opposed.reasonText}}</small>{{/if}}
+    {{/if}}
+  </div>
+  {{/if}}
+
   {{#if groupSummary}}
   <div class="fc-group-summary">
     <span class="fc-group-summary__label">{{localize "FATECAST.Popup.Group.Summary"}}</span>
@@ -79,9 +91,10 @@
   </div>
   {{/if}}
 
-  <div class="fc-grid">
+  <div class="fc-grid {{#if isOpposed}}fc-grid--opposed{{/if}}">
     {{#each cards}}
-    <article class="fc-card {{statusCls}} {{#if revealed}}is-revealed{{/if}} {{#if landing}}is-landing{{/if}}" data-fc-card="{{id}}">
+    <article class="fc-card {{statusCls}} {{opposedCls}} {{#if side}}fc-card--side-{{side}}{{/if}} {{#if revealed}}is-revealed{{/if}} {{#if landing}}is-landing{{/if}}" data-fc-card="{{id}}">
+      {{#if side}}<span class="fc-card__side">{{sideLabel}}</span>{{/if}}
       <img class="fc-card__portrait" src="{{img}}" alt="">
       <div class="fc-card__body">
         <h4 class="fc-card__name">{{name}}</h4>
@@ -95,17 +108,18 @@
         {{#if contributionText}}<span class="fc-contrib {{contributionCls}}">{{contributionText}}</span>{{/if}}
       </div>
       {{#if showRoll}}
-      <button type="button" class="fc-btn fc-card__roll" data-action="roll" data-participant-id="{{id}}" {{#unless canRoll}}disabled{{/unless}}>
+      <button type="button" class="fc-btn fc-card__roll" data-action="roll" data-opposed-round="{{@root.opposedRound}}" data-participant-id="{{id}}" {{#unless canRoll}}disabled{{/unless}}>
         <i class="fa-solid {{ctaIcon}}" aria-hidden="true"></i> {{ctaLabel}}
       </button>
       {{/if}}
       {{#if canGm}}
       <div class="fc-card__gm">
-        <button type="button" class="fc-icon-btn" data-action="gmRollFor" data-participant-id="{{id}}" title="{{localize "FATECAST.Popup.GM.RollFor"}}" aria-label="{{localize "FATECAST.Popup.GM.RollFor"}}"><i class="fa-solid fa-dice" aria-hidden="true"></i></button>
-        <button type="button" class="fc-icon-btn" data-action="gmSkip" data-participant-id="{{id}}" title="{{localize "FATECAST.Popup.GM.Skip"}}" aria-label="{{localize "FATECAST.Popup.GM.Skip"}}"><i class="fa-solid fa-forward" aria-hidden="true"></i></button>
+        <button type="button" class="fc-icon-btn" data-action="gmRollFor" data-opposed-round="{{@root.opposedRound}}" data-participant-id="{{id}}" title="{{localize "FATECAST.Popup.GM.RollFor"}}" aria-label="{{localize "FATECAST.Popup.GM.RollFor"}}"><i class="fa-solid fa-dice" aria-hidden="true"></i></button>
+        <button type="button" class="fc-icon-btn" data-action="gmSkip" data-opposed-round="{{@root.opposedRound}}" data-participant-id="{{id}}" title="{{localize "FATECAST.Popup.GM.Skip"}}" aria-label="{{localize "FATECAST.Popup.GM.Skip"}}"><i class="fa-solid fa-forward" aria-hidden="true"></i></button>
       </div>
       {{/if}}
     </article>
+    {{#if vsAfter}}<div class="fc-vs" aria-label="{{../opposed.vsLabel}}"><span>{{../opposed.vsLabel}}</span></div>{{/if}}
     {{/each}}
   </div>
 

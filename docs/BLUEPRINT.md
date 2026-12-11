@@ -72,7 +72,7 @@ Declarado em `relationships.recommends` no `module.json` (dependência opcional)
   @Fatecast[pericia=perc cd=25 modo=popup alvos=todos titulo="Sentir a emboscada"]
   @Fatecast[resistencia=refl cd=22 modo=chat alvos=selecionados]
   ```
-  - Enrichers com `cd` ou títulos sensíveis devem ser colocados apenas em páginas exclusivas do GM ou dentro de `<secret>` blocks do Foundry (pois texto bruto de páginas compartilhadas chega ao cliente).
+  - Enrichers com `cd` ou títulos sensíveis devem ficar apenas em páginas de Diário exclusivas do GM (ou omitir a CD secreta em páginas compartilhadas): o texto bruto de páginas compartilhadas chega ao cliente, e blocos `<section class="secret">` do Foundry só ocultam o HTML renderizado — não impedem um Observador de inspecionar o código-fonte da página.
   - O clique sempre abre o Solicitador pré-preenchido para confirmação segura do GM (sem disparo cego por `Shift+Clique`).
 
 ---

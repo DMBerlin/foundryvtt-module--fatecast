@@ -9,7 +9,7 @@
 // - Every returned state is a deep clone: callers can never mutate the manager's internals.
 // - Persistence lives on the GM's own User flag (never a world setting). User documents are
 //   replicated to every client, so with `hiddenDc` on the flag only carries a player-safe redacted
-//   snapshot; the DC and the per-stage verdicts go to GM browser-local storage (`localStorage`,
+//   snapshot; the DC and the per-stage verdicts and totals go to GM browser-local storage (`localStorage`,
 //   never replicated). Players only ever receive `projectExtendedForAudience` output.
 
 import { EXTENDED_DEFAULT_MAX_FAILURES, MODULE_ID } from "./constants.mjs";
@@ -167,7 +167,7 @@ function hydrateState(raw, { now, allowUnknownSuccess = false }) {
     updatedAt: finiteOrNull(raw.updatedAt) ?? timestamp,
   });
   for (const evt of raw.events) {
-    if (isExtendedTerminal(state)) break;
+    if (isExtendedTerminal(state) && !continuesTerminalBatch(state, evt)) break;
     if (!isNonEmptyString(evt?.id)) throw new ExtendedCheckError("INVALID_STATE", "Fatecast extended: events need ids");
     if (findDuplicate(state.events, evt)) continue;
     state.events.push(normalizeEvent(evt, { id: evt.id, timestamp, allowUnknownSuccess }));
@@ -177,11 +177,24 @@ function hydrateState(raw, { now, allowUnknownSuccess = false }) {
   return state;
 }
 
+/**
+ * A resolved stage session is recorded as one atomic batch (all its participants), so the events
+ * logged after the one that crossed a threshold still belong to that batch (same `sessionId`).
+ */
+function continuesTerminalBatch(state, evt) {
+  const last = state.events.at(-1);
+  return isNonEmptyString(last?.sessionId) && evt?.sessionId === last.sessionId;
+}
+
 /** Player-safe status: a hidden-DC check never reveals its terminal verdict. */
 function redactedStatus(status) {
   return status === EXTENDED_STATUSES.CANCELLED ? EXTENDED_STATUSES.CANCELLED : EXTENDED_STATUSES.IN_PROGRESS;
 }
 
+/**
+ * Without `withVerdict` (hidden DC, unrevealed) both the verdict and the roll total are omitted:
+ * totals next to the public stage count would let players bracket the secret DC.
+ */
 function projectEvent(evt, { withVerdict }) {
   const projected = {
     id: evt?.id ?? null,
@@ -190,24 +203,33 @@ function projectEvent(evt, { withVerdict }) {
     name: evt?.name ?? "",
     skillKey: evt?.skillKey ?? null,
     label: evt?.label ?? "",
-    total: finiteOrNull(evt?.total),
     skipped: evt?.skipped === true,
     timestamp: finiteOrNull(evt?.timestamp),
   };
-  if (withVerdict) projected.success = typeof evt?.success === "boolean" ? evt.success : null;
+  if (withVerdict) {
+    projected.total = finiteOrNull(evt?.total);
+    projected.success = typeof evt?.success === "boolean" ? evt.success : null;
+  }
   return projected;
 }
 
-/** Snapshot safe for the replicated User flag: redacted whenever `hiddenDc` is on. */
+/**
+ * Snapshot safe for the replicated User flag: redacted whenever `hiddenDc` is on. It always has
+ * the same full key set (secrets explicitly `null`), because `Document#setFlag` merges into the
+ * stored object: writing every key replaces an earlier snapshot without a separate unset.
+ */
 function publicSnapshot(state) {
-  if (!state.hiddenDc) return clone(state);
+  if (!state.hiddenDc) return { ...clone(state), hiddenDc: false };
   return {
     extendedId: state.extendedId,
     title: state.title,
+    dc: null,
     hiddenDc: true,
     targetSuccesses: state.targetSuccesses,
     maxFailures: state.maxFailures,
-    events: state.events.map((evt) => projectEvent(evt, { withVerdict: false })),
+    events: state.events.map((evt) => ({ ...projectEvent(evt, { withVerdict: false }), total: null, success: null })),
+    successes: null,
+    failures: null,
     status: redactedStatus(state.status),
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
@@ -265,16 +287,15 @@ function clearSecret(storage) {
 
 /** Re-attaches the GM-only DC and verdicts of a redacted snapshot (neutral when absent). */
 function mergeSecret(payload, secret) {
-  const verdicts = new Map(
-    (Array.isArray(secret?.eventVerdicts) ? secret.eventVerdicts : [])
-      .filter((v) => isNonEmptyString(v?.id) && typeof v.success === "boolean")
-      .map((v) => [v.id, v.success]),
-  );
+  const records = (Array.isArray(secret?.eventVerdicts) ? secret.eventVerdicts : []).filter((v) => isNonEmptyString(v?.id));
+  const verdicts = new Map(records.filter((v) => typeof v.success === "boolean").map((v) => [v.id, v.success]));
+  const totals = new Map(records.map((v) => [v.id, finiteOrNull(v.total)]));
   const merged = {
     ...payload,
     dc: secret ? (secret.dc ?? null) : null,
     events: payload.events.map((evt) => ({
       ...evt,
+      total: totals.get(evt?.id) ?? null,
       success: evt?.skipped === true ? null : (verdicts.get(evt?.id) ?? null),
     })),
   };
@@ -290,9 +311,10 @@ function isGMContext(user) {
 
 /**
  * Audience projection. Always a fresh deep clone built from a whitelist. With `hiddenDc` on, a
- * player receives no `dc`, no `successes` / `failures`, no per-stage `success` and never a
- * terminal success / failure (`status` is `cancelled` or `in_progress`); `verdictsHidden` flags
- * it and `completedStages` counts the non-skipped stages.
+ * player receives no `dc`, no `successes` / `failures`, no per-stage `success` / `total` and never
+ * a terminal success / failure (`status` is `cancelled` or `in_progress`); `verdictsHidden` flags
+ * it and `completedStages` counts the non-skipped stages. Stage sessions are recorded as whole
+ * batches, so the number of public entries never depends on when a secret threshold was crossed.
  */
 export function projectExtendedForAudience(state, { isGM = false } = {}) {
   if (!state || typeof state !== "object") return null;
@@ -388,6 +410,41 @@ export class ExtendedCheckManager {
   }
 
   /**
+   * Records every result of one resolved stage session atomically: all non-duplicate entries are
+   * appended (even past a threshold crossed inside the batch) and progress is recomputed once, so
+   * the public log never stops mid-batch and leaks a hidden verdict. Returns
+   * `{ recorded, results: [{ id, recorded, reason }], state }`; a batch on an already terminal
+   * check records nothing (`reason: "terminal"`). Malformed entries throw before anything changes.
+   */
+  recordStageBatch(extendedId, entries) {
+    const state = this.#require(extendedId);
+    if (!Array.isArray(entries)) throw new ExtendedCheckError("INVALID_ENTRY", "Fatecast extended: batch entries must be an array");
+    if (isExtendedTerminal(state)) {
+      const results = entries.map((entry) => ({ id: optionalString(entry?.id), recorded: false, reason: "terminal" }));
+      return { recorded: false, results, state: clone(state) };
+    }
+    const now = this.#now();
+    const pending = [];
+    const results = [];
+    for (const entry of entries) {
+      const known = [...state.events, ...pending];
+      if (entry && typeof entry === "object" && findDuplicate(known, entry)) {
+        results.push({ id: optionalString(entry.id), recorded: false, reason: "duplicate" });
+        continue;
+      }
+      const id = optionalString(entry?.id) ?? this.#generateEventId({ events: known });
+      pending.push(normalizeEvent(entry, { id, timestamp: now }));
+      results.push({ id, recorded: true, reason: null });
+    }
+    if (pending.length) {
+      state.events.push(...pending);
+      state.updatedAt = now;
+      applyProgress(state);
+    }
+    return { recorded: pending.length > 0, results, state: clone(state) };
+  }
+
+  /**
    * Removes the latest stage and recomputes progress, so a success/failure reached by that stage
    * reverts to in_progress. Refused (`reason: "cancelled"`) on a cancelled check, which is never
    * silently un-cancelled; `reason: "empty"` when there is nothing to undo.
@@ -436,17 +493,19 @@ export class ExtendedCheckManager {
   /**
    * Persists the active check on the GM's own User flag (or clears it). With `hiddenDc` on, the
    * replicated flag only gets the redacted snapshot and `{ extendedId, dc, eventVerdicts, status }`
+   * (verdicts and totals per stage)
    * goes to `options.secretStorage` (default: browser `localStorage`). Non-GM users are refused.
    */
   async saveToGMFlag(user, options = {}) {
     if (!isGMContext(user) || typeof user.setFlag !== "function") return false;
     const storage = resolveSecretStorage(options);
     const snapshot = this.getActive();
-    // Document#setFlag merges objects into the stored value, so always clear first: otherwise keys
-    // omitted from a redacted snapshot (dc, successes, failures) would survive from an earlier one.
-    if (typeof user.unsetFlag === "function") await user.unsetFlag(MODULE_ID, EXTENDED_FLAG_KEY);
-    else await user.setFlag(MODULE_ID, EXTENDED_FLAG_KEY, null);
+    // Only a genuinely empty slot (no active check: explicit close) clears the flag. A replacement
+    // is a single setFlag write of a full-shape snapshot, so an F5 between two writes can never
+    // find the flag empty while a check is active.
     if (!snapshot) {
+      if (typeof user.unsetFlag === "function") await user.unsetFlag(MODULE_ID, EXTENDED_FLAG_KEY);
+      else await user.setFlag(MODULE_ID, EXTENDED_FLAG_KEY, null);
       clearSecret(storage);
       return true;
     }
@@ -454,7 +513,7 @@ export class ExtendedCheckManager {
       writeSecret(storage, {
         extendedId: snapshot.extendedId,
         dc: snapshot.dc,
-        eventVerdicts: snapshot.events.map((evt) => ({ id: evt.id, success: evt.success })),
+        eventVerdicts: snapshot.events.map((evt) => ({ id: evt.id, success: evt.success, total: evt.total })),
         status: snapshot.status,
       });
     } else {

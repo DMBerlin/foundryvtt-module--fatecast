@@ -603,9 +603,11 @@ function createBlockedElement(doc, parsed) {
  * Anyone but the active GM gets an empty hidden `<span>` so Foundry replaces (redacts) the raw
  * `@Fatecast[...]` text; returning `null` would leave the tag, DC included, visible. `null` is only
  * returned when no document is available.
- * Note: enrichment only redacts rendered output. Journal authors who keep secret DCs in pages that
- * players can read should still wrap those tags in a Foundry `<section class="secret">` block, so
- * the underlying page source does not expose the DC to Observers.
+ * Security note: enrichment only redacts rendered output. The raw page source (including every
+ * `@Fatecast[...]` tag and its DC) is still replicated to every user who can see the page, and a
+ * Foundry `<section class="secret">` block only hides content in the rendered HTML: it does NOT
+ * stop an Observer from inspecting the raw page source. Secret DCs must live in GM-only Journal
+ * pages, or be left out of tags on pages shared with players.
  * Truncated, privacy-ambiguous or empty tags render a non-actionable marker (fail closed).
  * DOM is built only with createElement/textContent/setAttribute/dataset: user text is never parsed as HTML.
  */

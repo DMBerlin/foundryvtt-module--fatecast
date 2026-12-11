@@ -839,3 +839,176 @@
 /* Hidden DC: completion must not hint at success; closed/superseded checks are inert. */
 .fatecast-chat-card .fc-banner--neutral,
 .fatecast-chat-card .fc-banner--closed { color: var(--fcx-muted); border: 1px dashed var(--fcx-muted); }
+
+/* ------------------------------------------------------------------ */
+/* Opposed sides & Extended Check (Requester)                          */
+/* ------------------------------------------------------------------ */
+
+.fatecast-requester-app .fc-side-toggle {
+  position: relative;
+  cursor: pointer;
+}
+
+.fatecast-requester-app .fc-side-toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fatecast-requester-app .fc-side-letter {
+  display: inline-grid;
+  place-items: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  border: 1px solid var(--fcx-line);
+  border-radius: 50%;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--fcx-muted);
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.fatecast-requester-app .fc-side-toggle input:focus-visible + .fc-side-letter {
+  outline: 2px solid var(--fcx-accent);
+  outline-offset: 1px;
+}
+
+.fatecast-requester-app .fc-side-toggle--a input:checked + .fc-side-letter {
+  color: var(--fcx-bg);
+  background: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-requester-app .fc-side-toggle--b input:checked + .fc-side-letter {
+  color: var(--fcx-text);
+  background: var(--fcx-failure);
+  border-color: var(--fcx-failure);
+}
+
+.fatecast-requester-app .fc-badge--side-a,
+.fatecast-chat-card .fc-row--side-a .fc-badge--role {
+  color: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-requester-app .fc-badge--side-b,
+.fatecast-chat-card .fc-row--side-b .fc-badge--role {
+  color: var(--fcx-failure);
+  border-color: var(--fcx-failure);
+}
+
+.fatecast-requester-app .fc-extended-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--fcx-accent);
+  border-radius: var(--fcx-radius-sm);
+  background: var(--fcx-soft);
+  color: var(--fcx-text);
+}
+
+.fatecast-requester-app .fc-extended-link > i {
+  color: var(--fcx-accent);
+}
+
+.fatecast-requester-app .fc-extended-link__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fatecast-requester-app .fc-extended-link__text small {
+  color: var(--fcx-muted);
+}
+
+.fatecast-requester-app .fc-extended-goals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem 0.6rem;
+}
+
+.fatecast-requester-app .fc-extended-goals .fc-hint {
+  grid-column: 1 / -1;
+}
+
+.fatecast-requester-app .fc-extended-input {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ */
+/* Opposed check (Chat card)                                           */
+/* ------------------------------------------------------------------ */
+
+.fatecast-chat-card .fc-badge--round {
+  color: var(--fcx-accent);
+  border-color: var(--fcx-accent);
+}
+
+.fatecast-chat-card .fc-card-participants--opposed .fc-vs {
+  display: flex;
+  justify-content: center;
+  list-style: none;
+}
+
+.fatecast-chat-card .fc-vs span {
+  padding: 0 0.5rem;
+  border: 1px solid var(--fcx-crit);
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: var(--fcx-crit);
+  background: var(--fcx-bg);
+}
+
+.fatecast-chat-card .fc-row.is-opposed-winner {
+  border-color: var(--fcx-success);
+  box-shadow: inset 3px 0 0 var(--fcx-success);
+}
+
+.fatecast-chat-card .fc-row.is-opposed-loser {
+  opacity: 0.7;
+}
+
+.fatecast-chat-card .fc-row.is-opposed-tie {
+  box-shadow: inset 3px 0 0 var(--fcx-muted);
+}
+
+.fatecast-chat-card .fc-card-opposed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.5rem;
+  padding: 0.3rem 0.45rem;
+  border: 1px solid var(--fcx-line);
+  border-radius: var(--fcx-radius-sm);
+  font-size: 0.78rem;
+}
+
+.fatecast-chat-card .fc-card-opposed.is-tiebreaker {
+  border-color: var(--fcx-crit);
+  background: color-mix(in srgb, var(--fcx-crit) 12%, transparent);
+}
+
+.fatecast-chat-card .fc-opposed-notice {
+  font-weight: 700;
+  color: var(--fcx-crit);
+}
+
+.fatecast-chat-card .fc-opposed-result {
+  font-weight: 700;
+  color: var(--fcx-success);
+}
+
+.fatecast-chat-card .fc-opposed-reason {
+  color: var(--fcx-muted);
+}
+
+.fatecast-chat-card .fc-opposed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  width: 100%;
+}

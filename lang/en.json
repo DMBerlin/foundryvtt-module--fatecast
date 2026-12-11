@@ -116,7 +116,10 @@
         "PersonalPopupHint": "Each player gets their own cinematic Popup; follow every result in the Chat.",
         "NoCanvasSelection": "No tokens selected on the canvas.",
         "NoConnectedPCs": "No connected player characters.",
-        "Vanished": "Some selected targets are no longer in the scene: {names}. Review the selection and submit again."
+        "Vanished": "Some selected targets are no longer in the scene: {names}. Review the selection and submit again.",
+        "SideA": "Side A",
+        "SideB": "Side B",
+        "OpposedHint": "Pick 1 target for Side A and 1 target for Side B."
       },
       "Preview": {
         "Untrained": "Untrained",
@@ -130,18 +133,37 @@
         "NoHelpers": "Pick at least 1 Helper.",
         "InvalidSkill": "The chosen skill is not available.",
         "InvalidAttribute": "The chosen attribute is not available.",
-        "InvalidDC": "The DC must be a whole number (or blank for an open check)."
+        "InvalidDC": "The DC must be a whole number (or blank for an open check).",
+        "NoSideA": "Pick the Side A target.",
+        "NoSideB": "Pick the Side B target.",
+        "SameSide": "The same target cannot be on both sides."
       },
       "Submit": {
         "Popup": "Request (Popup)",
         "Chat": "Request in Chat",
-        "Sending": "Sending…"
+        "Sending": "Sending…",
+        "Extended": "Start Extended Check"
       },
       "Errors": {
         "GMOnly": "Only the GM can open the Fatecast Requester.",
         "StartFailed": "Failed to start the check: {error}",
         "Unavailable": "Check unavailable for: {names}. They will not be able to roll.",
         "UntrainedBlocked": "Untrained (skill requires training): {names}."
+      },
+      "Extended": {
+        "Intro": "Create the Extended Check tracker. For each stage, pick targets and skill from \"Next Stage\".",
+        "TargetSuccesses": "Successes needed",
+        "MaxFailures": "Failures allowed",
+        "GoalsHint": "The check ends when the needed successes are reached or the allowed failures run out.",
+        "TargetsPerStage": "Targets are chosen for each stage of the Extended Check.",
+        "LinkedTitle": "Extended Check stage",
+        "LinkedHint": "Results of this roll are recorded automatically in the active Extended Check.",
+        "Unlink": "Unlink",
+        "UnlinkHint": "Send as a standalone check, without recording it in the Extended Check.",
+        "HiddenDcLocked": "Linked to an Extended Check with a hidden DC: unlink it to reveal the DC."
+      },
+      "Opposed": {
+        "NoDcHint": "Opposed checks have no DC: the highest total wins."
       }
     },
     "Chat": {
@@ -165,7 +187,9 @@
       },
       "Role": {
         "Leader": "Leader",
-        "Helper": "Helper"
+        "Helper": "Helper",
+        "SideA": "Side A",
+        "SideB": "Side B"
       },
       "Natural": "Natural",
       "Margin": "Margin {margin}",
@@ -285,6 +309,8 @@
       "ParticipantNotPending": "This participant has already rolled or was skipped.",
       "WrongPhase": "Action unavailable in this phase of the check.",
       "RollUnavailable": "This check could not be rolled.",
+      "ExtendedNotActive": "The linked Extended Check is no longer active. Unlink it to send a standalone check.",
+      "ExtendedPersistFailed": "The Extended Check could not be saved; reloading may lose its latest stages.",
       "TrainedOnlyBlocked": "This skill requires training; the character is untrained.",
       "SkillNotFound": "Skill not found on the sheet.",
       "OficioUnresolved": "Choose a specific Craft for this character.",
@@ -293,6 +319,49 @@
       "InvalidModifier": "Invalid modifier.",
       "CheckUndefined": "No check defined.",
       "InvalidRoll": "Invalid roll."
+    },
+    "Opposed": {
+      "SideA": "Side A",
+      "SideB": "Side B",
+      "Vs": "VS",
+      "Round": "Round {round}",
+      "Winner": "Winner",
+      "Loser": "Defeated",
+      "WinnerResult": "{name} wins the opposed check!",
+      "TieResult": "Tie declared by the GM.",
+      "TieNotice": "Technical tie! Roll again to break it.",
+      "NextRound": "Next Round",
+      "ResolveTie": "Decide the tie manually",
+      "Reason": {
+        "Total": "Highest total.",
+        "ModifierTiebreaker": "Tie broken by the highest modifier.",
+        "RerollRequired": "Technical tie: a new round is required.",
+        "OpponentSkipped": "The opponent did not roll.",
+        "BothSkipped": "Neither side rolled.",
+        "GmOverride": "Decided by the GM."
+      }
+    },
+    "Extended": {
+      "Badge": "Extended Check",
+      "Successes": "Successes",
+      "Failures": "Failures",
+      "Summary": "Successes {successes}/{target} · Failures {failures}/{max}",
+      "History": "Stages",
+      "NoStages": "No stages recorded.",
+      "Stage": "Stage {n}",
+      "InProgress": "In progress",
+      "Succeeded": "Extended check succeeded!",
+      "Failed": "Extended check failed.",
+      "Cancelled": "Extended check cancelled.",
+      "NextStage": "Next Stage",
+      "Undo": "Undo",
+      "Close": "Close",
+      "Expand": "Expand",
+      "HiddenSummary": "Stages: {stages} · Hidden DC",
+      "HiddenProgress": "Progress hidden by the GM · {stages} stage(s) recorded",
+      "Errors": {
+        "ActionFailed": "Extended Check failed: {error}"
+      }
     }
   }
 }

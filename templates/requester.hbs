@@ -9,6 +9,11 @@
     </div>
   </div>
 
+  {{#if isExtended}}
+  <div class="fc-req-block fc-extended-intro">
+    <p class="fc-hint"><i class="fa-solid fa-list-check" inert></i> {{localize "FATECAST.Requester.Extended.Intro"}}</p>
+  </div>
+  {{else}}
   <div class="fc-req-block">
     <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Check"}}</h3>
     <div class="fc-segmented" role="group">
@@ -50,17 +55,31 @@
     </div>
     {{/if}}
   </div>
+  {{/if}}
 </section>
 {{/if}}
 
 {{#if isRules}}
 <section class="fc-req-part fc-req-rules">
   <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Rules"}}</h3>
+  {{#if extendedLinked}}
+  <div class="fc-extended-link" role="status">
+    <i class="fa-solid fa-link" inert></i>
+    <span class="fc-extended-link__text">
+      <strong>{{localize "FATECAST.Requester.Extended.LinkedTitle"}}</strong>
+      <small>{{localize "FATECAST.Requester.Extended.LinkedHint"}}</small>
+    </span>
+    <button type="button" class="fc-chip fc-chip--ghost" data-action="unlinkExtended" data-tooltip="{{localize "FATECAST.Requester.Extended.UnlinkHint"}}">
+      <i class="fa-solid fa-link-slash" inert></i> {{localize "FATECAST.Requester.Extended.Unlink"}}
+    </button>
+  </div>
+  {{/if}}
   <label class="fc-field">
     <span>{{localize "FATECAST.Requester.Rules.Title"}}</span>
     <input type="text" data-field="title" value="{{title}}" placeholder="{{localize "FATECAST.Requester.Rules.TitlePlaceholder"}}" maxlength="120">
   </label>
 
+  {{#if showDc}}
   <div class="fc-field">
     <span>{{localize "FATECAST.Requester.Rules.DC"}}</span>
     <div class="fc-dc-row">
@@ -77,11 +96,33 @@
   </div>
 
   <label class="fc-check">
-    <input type="checkbox" data-field="hiddenDc" {{#if hiddenDc}}checked{{/if}}>
+    <input type="checkbox" data-field="hiddenDc" {{#if hiddenDc}}checked{{/if}} {{#if hiddenDcLocked}}disabled aria-disabled="true"{{/if}}>
     <span>{{localize "FATECAST.Requester.Rules.HiddenDC"}}</span>
+    {{#if hiddenDcLocked}}
+    <small><i class="fa-solid fa-lock" inert></i> {{localize "FATECAST.Requester.Extended.HiddenDcLocked"}}</small>
+    {{else}}
     <small>{{localize "FATECAST.Requester.Rules.HiddenDCHint"}}</small>
+    {{/if}}
   </label>
+  {{else}}
+  <p class="fc-hint fc-opposed-hint"><i class="fa-solid fa-scale-balanced" inert></i> {{localize "FATECAST.Requester.Opposed.NoDcHint"}}</p>
+  {{/if}}
 
+  {{#if isExtended}}
+  <div class="fc-extended-goals">
+    <label class="fc-field">
+      <span>{{localize "FATECAST.Requester.Extended.TargetSuccesses"}}</span>
+      <input type="number" class="fc-extended-input" data-field="targetSuccesses" value="{{targetSuccesses}}" min="{{successesMin}}" max="{{successesMax}}" step="1" inputmode="numeric">
+    </label>
+    <label class="fc-field">
+      <span>{{localize "FATECAST.Requester.Extended.MaxFailures"}}</span>
+      <input type="number" class="fc-extended-input" data-field="maxFailures" value="{{maxFailures}}" min="{{failuresMin}}" max="{{failuresMax}}" step="1" inputmode="numeric">
+    </label>
+    <small class="fc-hint">{{localize "FATECAST.Requester.Extended.GoalsHint"}}</small>
+  </div>
+  {{/if}}
+
+  {{#if showRollRules}}
   <label class="fc-check">
     <input type="checkbox" data-field="allowUntrainedOverride" {{#if allowUntrainedOverride}}checked{{/if}}>
     <span>{{localize "FATECAST.Requester.Rules.AllowUntrained"}}</span>
@@ -132,18 +173,23 @@
       {{/each}}
     </div>
   </div>
+  {{/if}}
 </section>
 {{/if}}
 
 {{#if isTargets}}
 <section class="fc-req-part fc-req-targets">
   <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Targets"}}</h3>
+  {{#if isExtended}}
+  <p class="fc-empty">{{localize "FATECAST.Requester.Extended.TargetsPerStage"}}</p>
+  {{else}}
   <div class="fc-target-quick">
     <button type="button" data-action="selectAllPCs"><i class="fa-solid fa-users" inert></i> {{localize "FATECAST.Requester.Targets.AllPCs"}}</button>
     <button type="button" data-action="selectCanvasTokens"><i class="fa-solid fa-expand" inert></i> {{localize "FATECAST.Requester.Targets.Selected"}}</button>
     <button type="button" data-action="clearTargets"><i class="fa-solid fa-xmark" inert></i> {{localize "FATECAST.Requester.Targets.Clear"}}</button>
   </div>
   {{#if isHelp}}<p class="fc-hint">{{localize "FATECAST.Requester.Targets.HelpHint"}}</p>{{/if}}
+  {{#if isOpposed}}<p class="fc-hint">{{localize "FATECAST.Requester.Targets.OpposedHint"}}</p>{{/if}}
 
   <ul class="fc-target-list">
     {{#each targets}}
@@ -158,6 +204,15 @@
           <input type="checkbox" data-field="helper" value="{{id}}" {{#if isHelper}}checked{{/if}} {{#if isLeader}}disabled{{/if}}>
           <i class="fa-solid fa-handshake-angle" inert></i>
         </label>
+        {{else if ../isOpposed}}
+        <label class="fc-role-toggle fc-side-toggle fc-side-toggle--a" data-tooltip="{{localize "FATECAST.Requester.Targets.SideA"}}">
+          <input type="radio" name="fc-sideA-{{../appId}}" data-field="sideA" value="{{id}}" {{#if isSideA}}checked{{/if}} aria-label="{{localize "FATECAST.Requester.Targets.SideA"}}: {{name}}">
+          <span class="fc-side-letter" aria-hidden="true">A</span>
+        </label>
+        <label class="fc-role-toggle fc-side-toggle fc-side-toggle--b" data-tooltip="{{localize "FATECAST.Requester.Targets.SideB"}}">
+          <input type="radio" name="fc-sideB-{{../appId}}" data-field="sideB" value="{{id}}" {{#if isSideB}}checked{{/if}} aria-label="{{localize "FATECAST.Requester.Targets.SideB"}}: {{name}}">
+          <span class="fc-side-letter" aria-hidden="true">B</span>
+        </label>
         {{else}}
         <input type="checkbox" data-field="target" value="{{id}}" {{#if included}}checked{{/if}} aria-label="{{name}}">
         {{/if}}
@@ -170,6 +225,8 @@
           {{#if isConnected}}<span class="fc-online" data-tooltip="{{localize "FATECAST.Requester.Targets.Online"}}"></span>{{/if}}
           {{#if isLeader}}<span class="fc-badge fc-badge--role">{{localize "FATECAST.Requester.Targets.Leader"}}</span>{{/if}}
           {{#if isHelper}}<span class="fc-badge fc-badge--role">{{localize "FATECAST.Requester.Targets.Helper"}}</span>{{/if}}
+          {{#if isSideA}}<span class="fc-badge fc-badge--role fc-badge--side-a">{{localize "FATECAST.Requester.Targets.SideA"}}</span>{{/if}}
+          {{#if isSideB}}<span class="fc-badge fc-badge--role fc-badge--side-b">{{localize "FATECAST.Requester.Targets.SideB"}}</span>{{/if}}
         </span>
       </div>
       <div class="fc-target-preview">
@@ -186,18 +243,19 @@
     <li class="fc-empty">{{localize "FATECAST.Requester.Targets.Empty"}}</li>
     {{/each}}
   </ul>
+  {{/if}}
 </section>
 {{/if}}
 
 {{#if isFooter}}
 <footer class="fc-req-part fc-req-footer">
   <div class="fc-req-status">
-    <span class="fc-count"><i class="fa-solid fa-user-check" inert></i> {{participantCount}}</span>
+    {{#if showCount}}<span class="fc-count"><i class="fa-solid fa-user-check" inert></i> {{participantCount}}</span>{{/if}}
     {{#each issues}}<span class="fc-issue">{{localize this}}</span>{{/each}}
     {{#if personalPopupHint}}<span class="fc-hint">{{localize "FATECAST.Requester.Targets.PersonalPopupHint"}}</span>{{/if}}
   </div>
   <button type="button" class="fc-submit" data-action="submit" {{#unless canSubmit}}disabled{{/unless}}>
-    {{#if submitting}}<i class="fa-solid fa-spinner fa-spin" inert></i> {{localize "FATECAST.Requester.Submit.Sending"}}{{else}}<i class="fa-solid fa-dice-d20" inert></i> {{localize submitLabel}}{{/if}}
+    {{#if submitting}}<i class="fa-solid fa-spinner fa-spin" inert></i> {{localize "FATECAST.Requester.Submit.Sending"}}{{else}}<i class="fa-solid {{submitIcon}}" inert></i> {{localize submitLabel}}{{/if}}
   </button>
 </footer>
 {{/if}}

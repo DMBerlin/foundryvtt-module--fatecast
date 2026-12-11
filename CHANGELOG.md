@@ -14,9 +14,17 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e e
 - No Popup BG3, o d20 3D do Dice So Nice! rola na arena do herói (`[data-fc-dsn-stage]`), acima da janela; os limites são atualizados ao arrastar o popup. Se a arena não puder ser usada (popup minimizado, fora da tela, pequeno demais ou falha ao confinar), o d20 nativo é usado no lugar do dado 3D. A área de jogo e o `z-index` originais do DSN são restaurados ao fim da rolagem e ao minimizar, fechar ou re-renderizar a arena.
 - Teste Individual aceita vários PJs: no modo Popup, cada jogador alvo recebe seu próprio Popup cinematográfico focado nos próprios PJs (progresso e dado 3D restritos a eles), enquanto o Mestre e os espectadores acompanham todos os resultados pelo card de Chat.
 - O card de Chat agora é publicado e atualizado ao vivo também nas sessões entregues por Popup, servindo de painel de acompanhamento (Rolar pelo PJ, Pular, Cancelar) sem expor a CD oculta.
+- Testes Opostos no Solicitador (Lado A × Lado B, sem CD), no Popup e no card de Chat: selo VS, contador de rodada, destaque do vencedor e aviso de empate técnico com os botões do Mestre "Próxima Rodada" e decisão manual do empate.
+- Testes Estendidos no Solicitador (sucessos necessários e falhas permitidas) com painel persistente: as etapas são registradas automaticamente (uma vez por sessão e PJ), sobrevivem ao F5 do Mestre e respeitam a CD oculta para os jogadores.
+- Enriquecedor de diário `@Fatecast[...]` abre o Solicitador pré-preenchido (inclusive `alvos=todos|selecionados`).
 - Com CD oculta, o Mestre vê no próprio card de Chat a CD real, o veredito e a margem de cada PJ (apenas no DOM local do Mestre; mensagem e flags públicas continuam sem segredos). Cards concluídos ganham o botão "Encerrar teste" para o Mestre fechar os Popups pessoais.
 
 ### Fixed
+- Etapas vinculadas a um Teste Estendido com CD oculta sempre herdam a CD oculta (no Mestre e no Solicitador, onde a opção fica travada até desvincular); vínculos a testes encerrados ou inexistentes são recusados, e abrir o Solicitador com um novo prefill descarta vínculo, CD e atributo do rascunho anterior.
+- Com CD oculta, o histórico do Teste Estendido para jogadores não mostra totais nem vereditos, e o lote inteiro de uma etapa é registrado de uma vez, sem revelar em qual rolagem o limiar secreto foi atingido.
+- O painel do Teste Estendido não some mais ao recarregar (F5): o snapshot é gravado com um único `setFlag`, a persistência termina antes do aviso aos clientes e falhas de gravação são relatadas; o lote de uma sessão resolvida é registrado em ordem de rolagem com uma só gravação.
+- Testes Opostos recusam ações de rodadas anteriores (botões do Popup e do Chat enviam a rodada exibida), o Lado B do prefill não cai mais no Lado A, e os dois lados não podem apontar para o mesmo alvo.
+- A orientação do enriquecedor deixa claro que `<section class="secret">` não protege CDs em diários compartilhados: CDs secretas devem ficar em páginas visíveis só ao Mestre.
 - Chave de Reflexos corrigida de `ref` para `refl` (conforme `tormenta20` 1.6.6/1.6.7).
 - Regra padrão de 20/1 natural alinhada ao RAW de Tormenta20 JDA (p. 221) e tratamento seguro de testes sem CD (`dc == null`).
 - Progresso de Teste Estendido refatorado para log ordenado de eventos com congelamento no primeiro limiar terminal.
