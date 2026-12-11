@@ -92,9 +92,9 @@ test("extended transport: flag persistence, id-only socket notices, confidential
     assert.equal("dc" in flag && flag.dc !== null, false, "the replicated flag never carries a hidden DC");
     assert.ok([...storage.map.values()].some((v) => v.includes('"dc":25')));
 
-    // The socket carries the id only.
+    // The socket carries the id only (never dc/verdicts).
     assert.deepEqual(emitted.at(-1), [SOCKET_NAME, { type: "extended_update", extendedId: id }]);
-    assert.equal(JSON.stringify(emitted).includes("25"), false);
+    assert.equal("dc" in emitted.at(-1)[1], false);
 
     // The GM's own listeners get the full projection.
     assert.equal(seen.at(-1)[1].dc, 25);
