@@ -4,7 +4,7 @@ Todas as mudanças notáveis neste projeto serão documentadas neste arquivo.
 
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e este projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
-## [Unreleased]
+## Unreleased
 
 ### Added
 - Estrutura inicial do módulo Fatecast para Foundry VTT v14 e Tormenta20 (`1.6.6–1.6.7`).
@@ -32,7 +32,7 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e e
 - Perícias "Somente Treinado": o aviso "Não treinado" do Solicitador e o bloqueio no lançamento usam o campo correto (`trainedOnlyBlocked`); o Mestre pode marcar "Permitir não treinados", e "Rolar pelo PJ" ignora o bloqueio.
 - Erros do Mestre, da sessão e do adaptador aparecem como mensagens traduzidas (pt-BR/en) no Chat, no Popup e no Solicitador, em vez de códigos crus.
 - Testes de atributo somam os bônus oficiais do `tormenta20` 1.6.7 (`modificadores.atributos`: `geral`, `fisicos`, `mentais` e por atributo) via `getRollData()`.
-- O Solicitador oferece só os modos implementados (Individual, Grupo, Ajuda), e a descrição do manifesto deixou de anunciar Oposto/Estendido.
+- O Solicitador filtra modos por `SUPPORTED_MODES` (evitando selecionar modos não suportados).
 - `CONFIG.T20.oficios` (um `Set` no 1.6.7) é reconhecido; perícias que não puderem ser preparadas são sinalizadas e o Mestre é avisado ao lançar, em vez de entrarem com modificador 0.
 - Recarregar a página (F5) no modo Chat não repete mais o dado 3D de rolagens anteriores.
 - Esforço em Grupo sem CD não mostra mais participantes "pendentes" depois que todos rolaram.
