@@ -42,7 +42,7 @@
       "Extended": "Teste Estendido"
     },
     "Delivery": {
-      "Popup": "Popup Cinematográfico (BG3)",
+      "Popup": "Popup Cinematográfico",
       "Chat": "Somente Chat"
     },
     "Verdict": {
@@ -82,6 +82,7 @@
         "DC": "CD",
         "ClearDC": "Aberto",
         "ClearDCHint": "Limpar a CD (teste aberto, sem veredito)",
+        "DCGuide": "T20 JDA: 10 Fácil · 15 Média · 20 Difícil · 25 Muito Difícil · 30 Formidável · 35 Heroica · 40 Quase Impossível",
         "OpenCheck": "Teste aberto: sem CD e sem veredito.",
         "HiddenDC": "Ocultar CD",
         "HiddenDCHint": "Jogadores não veem a CD nem o veredito de sucesso/falha.",

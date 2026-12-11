@@ -69,7 +69,7 @@ export const T20_RESISTANCES = Object.freeze(["fort", "refl", "vont"]);
 
 export const T20_ATTRIBUTES = Object.freeze(["for", "des", "con", "int", "sab", "car"]);
 
-export const T20_DC_PRESETS = Object.freeze([10, 15, 20, 25, 30]);
+export const T20_DC_PRESETS = Object.freeze([10, 15, 20, 25, 30, 35, 40]);
 
 export const HELP_BASE_DC = 10;
 export const EXTENDED_DEFAULT_MAX_FAILURES = 3;

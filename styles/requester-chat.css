@@ -172,6 +172,12 @@
 
 .fatecast-requester-app .fc-segmented > button {
   flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+  min-height: 2rem;
   border: none;
   border-radius: 0;
   border-right: 1px solid var(--fcx-line);
@@ -301,14 +307,26 @@
 }
 
 /* Targets */
+.fatecast-requester-app .fc-dc-guide {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--fc-muted, #b5a68e);
+}
+
 .fatecast-requester-app .fc-target-quick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 0.35rem;
 }
 
 .fatecast-requester-app .fc-target-quick > button {
-  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  white-space: nowrap;
 }
 
 .fatecast-requester-app .fc-target-list {

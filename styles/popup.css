@@ -1105,19 +1105,27 @@
 
 .fatecast-popup .fc-gmbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 0.4rem;
+  justify-content: space-between;
+  gap: 0.35rem;
   padding-top: 0.6rem;
   border-top: 1px solid transparent;
   border-image: linear-gradient(90deg, transparent, var(--fc-gold-lo), transparent) 1;
 }
 
+.fatecast-popup .fc-gmbar .fc-btn {
+  white-space: nowrap;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.75rem;
+}
+
 .fatecast-popup .fc-gmbar__label {
   margin-right: auto;
-  font-size: 0.72rem;
-  letter-spacing: 0.12em;
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--fc-muted);
 }
 

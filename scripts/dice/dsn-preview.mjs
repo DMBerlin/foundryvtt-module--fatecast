@@ -194,6 +194,9 @@ export function mountDsnPreview(
     diceScene: null,
     mesh: null,
     listeners: [],
+    resizeObserver: null,
+    lastWidth: 0,
+    lastHeight: 0,
     contextCanvas: null,
     onContextLost: null,
     abortWaiters: new Set(),
@@ -290,9 +293,31 @@ export function mountDsnPreview(
     state.listeners.push([type, handler]);
   };
 
+  /** Keeps renderer dimensions and camera aspect locked to the live CSS box on resize. */
+  const syncSize = () => {
+    if (state.ended || !state.host || !state.diceScene?.renderer || !state.diceScene?.camera) return;
+    const { width, height } = measure(state.host);
+    if (width === state.lastWidth && height === state.lastHeight) return;
+    state.lastWidth = width;
+    state.lastHeight = height;
+    try {
+      state.diceScene.renderer.setSize?.(width, height, false);
+      frameCamera(state.diceScene.camera, state.radius, width, height);
+      if (state.mounted && !state.hidden) render();
+    } catch {
+      // ignore transient layout errors
+    }
+  };
+
   /** Stops the loop and removes the host with its listeners. */
   const detachHost = () => {
     stopLoop();
+    try {
+      state.resizeObserver?.disconnect?.();
+    } catch {
+      // observer already gone
+    }
+    state.resizeObserver = null;
     const { host } = state;
     for (const [type, handler] of state.listeners) host?.removeEventListener?.(type, handler);
     state.listeners = [];
@@ -499,10 +524,18 @@ export function mountDsnPreview(
       // The shadow desk sits at y = 0 and would slice through a centered die.
       if (diceScene.desk) diceScene.scene.remove(diceScene.desk);
       state.radius = meshRadius(mesh);
+      state.lastWidth = width;
+      state.lastHeight = height;
+      diceScene.renderer?.setSize?.(width, height, false);
       frameCamera(diceScene.camera, state.radius, width, height);
       state.mesh = mesh;
       diceScene.scene.add(mesh);
       render();
+      if (typeof globalThis.ResizeObserver === "function") {
+        const ro = new globalThis.ResizeObserver(() => syncSize());
+        ro.observe(host);
+        state.resizeObserver = ro;
+      }
       const canvas = ownCanvas();
       if (typeof canvas?.addEventListener === "function") {
         state.onContextLost = () => fail(new Error("WebGL context lost"));

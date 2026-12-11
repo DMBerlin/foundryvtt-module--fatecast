@@ -1,7 +1,7 @@
 {
   "id": "fatecast",
   "title": "Fatecast",
-  "description": "Solicitador de testes cinematográfico estilo Baldur's Gate 3 para Tormenta20 (Foundry VTT v14+): perícias, atributos, resistências, esforço em grupo, ajuda (CD 10), testes opostos e estendidos, em modo Chat ou Popup com suporte opcional a Dice So Nice!.",
+  "description": "Solicitador de testes cinematográfico para Tormenta20 (Foundry VTT v14+): perícias, atributos, resistências, esforço em grupo, ajuda (CD 10), testes opostos e estendidos, em modo Chat ou Popup com suporte opcional a Dice So Nice!.",
   "version": "0.1.0",
   "authors": [
     {
@@ -44,14 +44,14 @@
   ],
   "languages": [
     {
-      "lang": "pt-BR",
-      "name": "Português (Brasil)",
+      "lang": "en",
+      "name": "English",
       "path": "lang/pt-BR.json"
     },
     {
-      "lang": "en",
-      "name": "English",
-      "path": "lang/en.json"
+      "lang": "pt-BR",
+      "name": "Português (Brasil)",
+      "path": "lang/pt-BR.json"
     }
   ],
   "flags": {

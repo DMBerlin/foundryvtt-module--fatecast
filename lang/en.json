@@ -42,7 +42,7 @@
       "Extended": "Extended Check"
     },
     "Delivery": {
-      "Popup": "Cinematic Popup (BG3)",
+      "Popup": "Cinematic Popup",
       "Chat": "Chat Only"
     },
     "Verdict": {
@@ -82,6 +82,7 @@
         "DC": "DC",
         "ClearDC": "Open",
         "ClearDCHint": "Clear the DC (open check, no verdict)",
+        "DCGuide": "T20 JDA: 10 Easy · 15 Medium · 20 Hard · 25 Very Hard · 30 Formidable · 35 Heroic · 40 Nearly Impossible",
         "OpenCheck": "Open check: no DC and no verdict.",
         "HiddenDC": "Hide DC",
         "HiddenDCHint": "Players see neither the DC nor the success/failure verdict.",
