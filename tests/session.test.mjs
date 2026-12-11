@@ -1,0 +1,828 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { CHECK_MODES, GROUP_CRITERIA, NAT20_RULES } from "../scripts/constants.mjs";
+import { SessionManager } from "../scripts/session.mjs";
+import {
+  buildCheckFormula,
+  clampSituationalBonus,
+  evaluateActorRoll,
+  getActorOficios,
+  isTrainedOnlyBlocked,
+  prepareActorCheck,
+  resolveActor,
+} from "../scripts/t20/adapter.mjs";
+
+// ---------- Fixtures ----------
+
+function makeActor({ withPrepareSkill = true } = {}) {
+  const pericias = {
+    perc: { label: "Percepção", value: 5, atributo: "sab", st: false, treinado: true },
+    mist: { label: "Misticismo", value: 2, atributo: "int", st: true, treinado: false },
+    refl: { label: "Reflexos", value: 4, atributo: "des", st: false, treinado: false },
+    ofic: { label: "Ofício", value: 0, st: true, treinado: false },
+    ofi1: { label: "Ofício (Ferreiro)", value: 7, st: true, treinado: true },
+    alqu: { label: "Alquimia", oficio: true, value: 3, st: true, treinado: true },
+  };
+  const actor = {
+    documentName: "Actor",
+    rollPericiaCalls: 0,
+    rollPericia() {
+      this.rollPericiaCalls += 1;
+    },
+    rollAtributo() {
+      this.rollPericiaCalls += 1;
+    },
+    system: {
+      atributos: { for: { value: 1 }, des: { value: 3 }, car: { value: 4 } },
+      pericias,
+    },
+  };
+  if (withPrepareSkill) {
+    actor.system.prepareSkill = (key, { atributo } = {}) => {
+      const skill = structuredClone(pericias[key]);
+      if (atributo) {
+        skill.value = skill.value - (actor.system.atributos[skill.atributo]?.value ?? 0) + actor.system.atributos[atributo].value;
+        skill.atributo = atributo;
+      }
+      return skill;
+    };
+  }
+  return actor;
+}
+
+class FakeRoll {
+  static instances = [];
+  static nextD20 = [15];
+
+  constructor(formula) {
+    this.formula = formula;
+    this.evaluated = 0;
+    FakeRoll.instances.push(this);
+  }
+
+  async evaluate() {
+    this.evaluated += 1;
+    const [die, ...mods] = this.formula.split(" ");
+    let total;
+    if (die === "10") {
+      this.terms = [];
+      total = 10;
+    } else {
+      const results = FakeRoll.nextD20.map((r) => ({ result: r, active: true }));
+      if (die.endsWith("kh") || die.endsWith("kl")) {
+        const keepHigh = die.endsWith("kh");
+        const values = results.map((r) => r.result);
+        const kept = keepHigh ? Math.max(...values) : Math.min(...values);
+        let marked = false;
+        for (const r of results) {
+          if (!marked && r.result === kept) marked = true;
+          else {
+            r.active = false;
+            r.discarded = true;
+          }
+        }
+      }
+      this.terms = [{ faces: 20, results }];
+      total = results.find((r) => r.active).result;
+    }
+    for (let i = 0; i < mods.length; i += 2) {
+      total += (mods[i] === "-" ? -1 : 1) * Number(mods[i + 1]);
+    }
+    this.total = total;
+    return this;
+  }
+
+  toJSON() {
+    return { formula: this.formula, total: this.total };
+  }
+}
+
+function scriptedEvaluator(script, { delay = 0 } = {}) {
+  const calls = [];
+  const evaluator = async ({ participant, options }) => {
+    calls.push({ participantId: participant.id, options });
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    const entry = script[participant.id] ?? { natural: 10, modifier: 0 };
+    const take10 = Boolean(options.take10);
+    const natural = take10 ? null : entry.natural;
+    const help = options.helpBonusApplied ?? 0;
+    return {
+      total: (take10 ? 10 : entry.natural) + entry.modifier + help,
+      natural,
+      baseModifier: entry.modifier,
+      situationalBonus: 0,
+      helpBonusApplied: help,
+      take10,
+      rollMode: take10 ? "take10" : "normal",
+      formula: "1d20",
+      rollJSON: { total: entry.natural + entry.modifier },
+      isResistance: Boolean(entry.isResistance),
+    };
+  };
+  return { evaluator, calls };
+}
+
+let counter = 0;
+function makeManager(script = {}, opts = {}) {
+  const { evaluator, calls } = scriptedEvaluator(script, opts);
+  const manager = new SessionManager({
+    rollEvaluator: evaluator,
+    idGenerator: () => `s${++counter}`,
+    now: () => 1000,
+    getNat20Rule: () => opts.nat20Rule ?? NAT20_RULES.AUTO_SUCCESS_FAILURE,
+  });
+  return { manager, calls };
+}
+
+const p = (id, role) => ({ id, name: id.toUpperCase(), role, actorUuid: `Actor.${id}` });
+
+// ---------- Adapter ----------
+
+test("clampSituationalBonus truncates, clamps to [-30, 30] and zeroes non-finite", () => {
+  assert.equal(clampSituationalBonus(3.9), 3);
+  assert.equal(clampSituationalBonus("-4"), -4);
+  assert.equal(clampSituationalBonus(99), 30);
+  assert.equal(clampSituationalBonus(-99), -30);
+  assert.equal(clampSituationalBonus(Number.NaN), 0);
+  assert.equal(clampSituationalBonus(Infinity), 0);
+});
+
+test("buildCheckFormula covers roll modes, take10 and clean modifier terms", () => {
+  assert.equal(buildCheckFormula({ baseModifier: 8, situationalBonus: 2 }), "1d20 + 8 + 2");
+  assert.equal(buildCheckFormula({ baseModifier: -2 }), "1d20 - 2");
+  assert.equal(buildCheckFormula({}), "1d20");
+  assert.equal(buildCheckFormula({ baseModifier: 3, rollMode: "advantage" }), "2d20kh + 3");
+  assert.equal(buildCheckFormula({ baseModifier: 3, rollMode: "disadvantage" }), "2d20kl + 3");
+  assert.equal(buildCheckFormula({ baseModifier: 5, take10: true, rollMode: "advantage" }), "10 + 5");
+  assert.equal(buildCheckFormula({ baseModifier: 0, situationalBonus: 50, helpBonusApplied: 2 }), "1d20 + 30 + 2");
+  assert.equal(buildCheckFormula({ baseModifier: Number.NaN, situationalBonus: -50 }), "1d20 - 30");
+});
+
+test("isTrainedOnlyBlocked uses st && !treinado", () => {
+  assert.equal(isTrainedOnlyBlocked({ st: true, treinado: false }), true);
+  assert.equal(isTrainedOnlyBlocked({ st: true, treinado: true }), false);
+  assert.equal(isTrainedOnlyBlocked({ st: false, treinado: false }), false);
+  assert.equal(isTrainedOnlyBlocked(null), false);
+});
+
+test("getActorOficios lists concrete oficios and ignores the generic ofic key", () => {
+  const keys = getActorOficios(makeActor()).map((o) => o.key).sort();
+  assert.deepEqual(keys, ["alqu", "ofi1"]);
+  assert.deepEqual(getActorOficios({}), []);
+});
+
+test("prepareActorCheck uses prepareSkill with alternate attribute without mutating the actor", () => {
+  const actor = makeActor();
+  const before = structuredClone(actor.system.pericias);
+  const prepared = prepareActorCheck(actor, { skillKey: "refl", attributeKey: "car" });
+  assert.equal(prepared.baseModifier, 5);
+  assert.equal(prepared.attributeKey, "car");
+  assert.equal(prepared.isResistance, true);
+  assert.deepEqual(actor.system.pericias, before);
+
+  const blocked = prepareActorCheck(actor, { skillKey: "mist" });
+  assert.equal(blocked.trainedOnlyBlocked, true);
+
+  const attr = prepareActorCheck(actor, { attributeKey: "des" });
+  assert.equal(attr.baseModifier, 3);
+  assert.equal(attr.skillKey, null);
+});
+
+test("prepareActorCheck falls back to a cloned pericia and resolves Oficio keys", () => {
+  const actor = makeActor({ withPrepareSkill: false });
+  const prepared = prepareActorCheck(actor, { skillKey: "perc" });
+  prepared.skillData.value = 999;
+  assert.equal(actor.system.pericias.perc.value, 5);
+
+  assert.equal(prepareActorCheck(actor, { skillKey: "ofic", oficioKey: "alqu" }).skillKey, "alqu");
+  assert.throws(() => prepareActorCheck(actor, { skillKey: "ofic" }), { code: "OFICIO_UNRESOLVED" });
+});
+
+test("resolveActor handles synthetic token docs, actors and unresolvable input", async () => {
+  const actor = makeActor();
+  const original = globalThis.fromUuid;
+  globalThis.fromUuid = async (uuid) => (uuid === "Scene.a.Token.b" ? { documentName: "Token", actor } : null);
+  try {
+    assert.equal(await resolveActor("Scene.a.Token.b"), actor);
+    assert.equal(await resolveActor("Actor.missing"), null);
+    assert.equal(await resolveActor(actor), actor);
+    assert.equal(await resolveActor({ actor }), actor);
+    assert.equal(await resolveActor(null), null);
+  } finally {
+    globalThis.fromUuid = original;
+  }
+});
+
+test("evaluateActorRoll evaluates a single Roll and never calls rollPericia", async () => {
+  FakeRoll.instances = [];
+  FakeRoll.nextD20 = [12, 18];
+  const actor = makeActor();
+  const result = await evaluateActorRoll(actor, {
+    skillKey: "perc",
+    situationalBonus: 2,
+    helpBonusApplied: 1,
+    rollMode: "advantage",
+    RollClass: FakeRoll,
+  });
+  assert.equal(FakeRoll.instances.length, 1);
+  assert.equal(FakeRoll.instances[0].evaluated, 1);
+  assert.equal(result.formula, "2d20kh + 5 + 2 + 1");
+  assert.equal(result.natural, 18);
+  assert.equal(result.total, 26);
+  assert.deepEqual(result.rollJSON, { formula: result.formula, total: 26 });
+  assert.equal(actor.rollPericiaCalls, 0);
+
+  const t10 = await evaluateActorRoll(actor, { skillKey: "perc", take10: true, RollClass: FakeRoll });
+  assert.equal(t10.natural, null);
+  assert.equal(t10.rollMode, "take10");
+  assert.equal(t10.total, 15);
+});
+
+test("evaluateActorRoll blocks trained-only skills unless overridden", async () => {
+  FakeRoll.instances = [];
+  FakeRoll.nextD20 = [10];
+  const actor = makeActor();
+  await assert.rejects(evaluateActorRoll(actor, { skillKey: "mist", RollClass: FakeRoll }), {
+    code: "TRAINED_ONLY_BLOCKED",
+  });
+  assert.equal(FakeRoll.instances.length, 0);
+  const ok = await evaluateActorRoll(actor, { skillKey: "mist", allowUntrainedOverride: true, RollClass: FakeRoll });
+  assert.equal(ok.total, 12);
+});
+
+// ---------- Individual ----------
+
+test("individual open roll (dc null) resolves without a verdict", async () => {
+  const { manager } = makeManager({ a: { natural: 12, modifier: 3 } });
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
+  assert.equal(s.phase, "awaiting_rolls");
+  const { participant, session } = await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" });
+  assert.equal(participant.total, 15);
+  assert.equal(participant.success, null);
+  assert.equal(session.phase, "resolved");
+  assert.equal(session.seq, 2);
+});
+
+test("individual fixed DC, natural 20/1 and take10", async () => {
+  const { manager } = makeManager({
+    a: { natural: 20, modifier: -10 },
+    b: { natural: 1, modifier: 30 },
+    c: { natural: 5, modifier: 6 },
+  });
+  const rollOne = async (id, options = {}) => {
+    const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, dc: 15, participants: [p(id)] });
+    const result = await manager.submitRoll({ sessionId: s.sessionId, participantId: id, options });
+    assert.equal(s.phase, "resolved");
+    return result.participant;
+  };
+  const a = await rollOne("a");
+  assert.equal(a.success, true);
+  assert.equal(a.autoOutcome, true);
+  const b = await rollOne("b");
+  assert.equal(b.success, false);
+  assert.equal(b.isNat1, true);
+  const c = await rollOne("c", { take10: true });
+  assert.equal(c.total, 16);
+  assert.equal(c.take10, true);
+  assert.equal(c.success, true);
+  assert.equal(c.margin, 1);
+});
+
+test("resistances keep auto-crit even when the world rule is highlight-only", async () => {
+  const { manager } = makeManager(
+    { a: { natural: 20, modifier: 0, isResistance: true }, b: { natural: 20, modifier: 0 } },
+    { nat20Rule: NAT20_RULES.HIGHLIGHT_ONLY },
+  );
+  const s = manager.createSession({ mode: CHECK_MODES.GROUP, dc: 30, participants: [p("a"), p("b")] });
+  const a = (await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" })).participant;
+  const b = (await manager.submitRoll({ sessionId: s.sessionId, participantId: "b" })).participant;
+  assert.equal(a.success, true);
+  assert.equal(b.success, false);
+  assert.equal(b.isNat20, true);
+});
+
+// ---------- Group ----------
+
+test("group majority is strict and excludes skipped participants", async () => {
+  const { manager } = makeManager({
+    a: { natural: 15, modifier: 0 },
+    b: { natural: 5, modifier: 0 },
+  });
+  const s = manager.createSession({
+    mode: CHECK_MODES.GROUP,
+    dc: 10,
+    groupCriterion: GROUP_CRITERIA.MAJORITY,
+    participants: [p("a"), p("b"), p("c")],
+  });
+  assert.equal(s.groupSummary.pending, 3);
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "b" });
+  await manager.gmAction({ sessionId: s.sessionId, action: "skip", participantId: "c" });
+  assert.equal(s.phase, "resolved");
+  assert.equal(s.groupSummary.totalEligible, 2);
+  assert.equal(s.groupSummary.groupSuccess, false);
+});
+
+test("group all: early failure and no vacuous success when everyone is skipped", async () => {
+  const { manager } = makeManager({ a: { natural: 2, modifier: 0 } });
+  const s = manager.createSession({
+    mode: CHECK_MODES.GROUP,
+    dc: 10,
+    groupCriterion: GROUP_CRITERIA.ALL,
+    participants: [p("a"), p("b")],
+  });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" });
+  assert.equal(s.phase, "awaiting_rolls");
+  assert.equal(s.groupSummary.groupSuccess, false);
+
+  const s2 = manager.createSession({
+    mode: CHECK_MODES.GROUP,
+    dc: 10,
+    groupCriterion: GROUP_CRITERIA.ALL,
+    participants: [p("x"), p("y")],
+  });
+  await manager.gmAction({ sessionId: s2.sessionId, action: "skip", participantId: "x" });
+  await manager.gmAction({ sessionId: s2.sessionId, action: "skip", participantId: "y" });
+  assert.equal(s2.phase, "resolved");
+  assert.equal(s2.groupSummary.groupSuccess, false);
+});
+
+test("group individual criterion never produces a group verdict", async () => {
+  const { manager } = makeManager({ a: { natural: 15, modifier: 0 } });
+  const s = manager.createSession({ mode: CHECK_MODES.GROUP, dc: 10, participants: [p("a")] });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" });
+  assert.equal(s.groupSummary.groupSuccess, null);
+  assert.equal(s.phase, "resolved");
+});
+
+// ---------- Help (2 phases) ----------
+
+test("help mode: leader waits, helpers accumulate CD 10 bonuses, auto-freeze, leader resolves", async () => {
+  const { manager, calls } = makeManager({
+    h1: { natural: 15, modifier: 7 }, // 22 -> +2
+    h2: { natural: 8, modifier: 4 }, // 12 -> +1
+    lead: { natural: 10, modifier: 5 },
+  });
+  const s = manager.createSession({
+    mode: CHECK_MODES.HELP,
+    dc: 20,
+    participants: [p("lead", "leader"), p("h1", "helper"), p("h2", "helper")],
+  });
+  assert.equal(s.phase, "awaiting_helpers");
+  await assert.rejects(manager.submitRoll({ sessionId: s.sessionId, participantId: "lead" }), { code: "WRONG_PHASE" });
+
+  const h1 = (await manager.submitRoll({ sessionId: s.sessionId, participantId: "h1" })).participant;
+  assert.equal(h1.helpBonus, 2);
+  assert.equal(h1.success, true);
+  assert.equal(s.phase, "awaiting_helpers");
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "h2" });
+  assert.equal(s.phase, "awaiting_rolls");
+  assert.equal(s.helpFrozen, true);
+  assert.equal(s.helpBonusTotal, 3);
+
+  const lead = (await manager.submitRoll({ sessionId: s.sessionId, participantId: "lead" })).participant;
+  assert.equal(calls.at(-1).options.helpBonusApplied, 3);
+  assert.equal(lead.helpBonusApplied, 3);
+  assert.equal(lead.total, 18);
+  assert.equal(lead.success, false);
+  assert.equal(s.phase, "resolved");
+});
+
+test("help mode: advanceHelp skips pending helpers and freezes; helpers cannot roll afterwards", async () => {
+  const { manager } = makeManager({ h1: { natural: 20, modifier: 0 }, lead: { natural: 10, modifier: 0 } });
+  const s = manager.createSession({
+    mode: CHECK_MODES.HELP,
+    dc: 15,
+    participants: [p("lead", "leader"), p("h1", "helper"), p("h2", "helper")],
+  });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "h1" });
+  await manager.gmAction({ sessionId: s.sessionId, action: "advanceHelp" });
+  assert.equal(s.participants.find((x) => x.id === "h2").status, "skipped");
+  assert.equal(s.helpBonusTotal, 2);
+  assert.equal(s.phase, "awaiting_rolls");
+  await assert.rejects(manager.gmAction({ sessionId: s.sessionId, action: "advanceHelp" }), { code: "WRONG_PHASE" });
+
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "lead" });
+  assert.equal(s.participants[0].total, 12);
+  assert.equal(s.phase, "resolved");
+});
+
+test("help mode without helpers starts frozen in awaiting_rolls", () => {
+  const { manager } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.HELP, dc: 10, participants: [p("lead", "leader")] });
+  assert.equal(s.phase, "awaiting_rolls");
+  assert.equal(s.helpFrozen, true);
+});
+
+// ---------- Queue & idempotency ----------
+
+test("concurrent rolls on one session are serialized with monotonic seq", async () => {
+  const { manager } = makeManager({}, { delay: 5 });
+  const ids = ["a", "b", "c", "d"];
+  const s = manager.createSession({ mode: CHECK_MODES.GROUP, dc: 10, participants: ids.map((id) => p(id)) });
+  const seqs = [];
+  const results = await Promise.all(
+    ids.map((id) =>
+      manager.submitRoll({ sessionId: s.sessionId, participantId: id }).then((r) => {
+        seqs.push(r.session.seq);
+        return r;
+      }),
+    ),
+  );
+  assert.deepEqual(seqs, [2, 3, 4, 5]);
+  assert.equal(results.every((r) => r.ok), true);
+  assert.equal(s.participants.every((x) => x.status === "rolled"), true);
+  assert.equal(s.phase, "resolved");
+});
+
+test("a failing task does not poison the session queue", async () => {
+  const { manager } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
+  const bad = manager.submitRoll({ sessionId: s.sessionId, participantId: "ghost" });
+  const good = manager.submitRoll({ sessionId: s.sessionId, participantId: "a" });
+  await assert.rejects(bad, { code: "PARTICIPANT_NOT_FOUND" });
+  assert.equal((await good).ok, true);
+});
+
+test("duplicate attemptId is idempotent and does not re-roll or bump seq", async () => {
+  const { manager, calls } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
+  const args = { sessionId: s.sessionId, participantId: "a", attemptId: "att-1" };
+  const [first, second] = await Promise.all([manager.submitRoll(args), manager.submitRoll(args)]);
+  assert.equal(first.idempotent, false);
+  assert.equal(second.idempotent, true);
+  assert.equal(calls.length, 1);
+  assert.equal(s.seq, 2);
+  await assert.rejects(manager.submitRoll({ ...args, attemptId: "att-2" }), { code: "SESSION_RESOLVED" });
+});
+
+// ---------- hiddenDc confidentiality ----------
+
+const SECRET_KEYS = ["dc", "margin", "success", "autoOutcome", "groupSummary", "groupSuccess"];
+
+function findSecretKeys(value, path = "", { includeRollJSON = false } = {}) {
+  if (!value || typeof value !== "object") return [];
+  const hits = [];
+  for (const [k, v] of Object.entries(value)) {
+    if (!includeRollJSON && path.includes("rollJSON")) continue;
+    if (SECRET_KEYS.includes(k)) hits.push(`${path}${k}`);
+    hits.push(...findSecretKeys(v, `${path}${k}.`, { includeRollJSON }));
+  }
+  return hits;
+}
+
+test("hiddenDc: player projection omits every secret; GM projection keeps them", async () => {
+  const { manager } = makeManager({ a: { natural: 15, modifier: 2 }, h: { natural: 12, modifier: 0 } });
+  const group = manager.createSession({
+    mode: CHECK_MODES.GROUP,
+    dc: 18,
+    hiddenDc: true,
+    groupCriterion: GROUP_CRITERIA.ALL,
+    participants: [p("a"), p("b")],
+  });
+  await manager.submitRoll({ sessionId: group.sessionId, participantId: "a" });
+
+  const player = manager.projectFor(group.sessionId, { isGM: false });
+  assert.deepEqual(findSecretKeys(player), []);
+  assert.equal(player.participants[0].total, 17);
+  assert.equal(player.seq, 2);
+
+  const gm = manager.projectFor(group, { isGM: true });
+  assert.equal(gm.dc, 18);
+  assert.equal(gm.participants[0].success, false);
+  assert.equal(gm.participants[0].margin, -1);
+  assert.equal(gm.groupSummary.groupSuccess, false);
+
+  const help = manager.createSession({
+    mode: CHECK_MODES.HELP,
+    dc: 25,
+    hiddenDc: true,
+    participants: [p("lead", "leader"), p("h", "helper")],
+  });
+  await manager.submitRoll({ sessionId: help.sessionId, participantId: "h" });
+  const helpPlayer = manager.projectFor(help, { isGM: false });
+  assert.deepEqual(findSecretKeys(helpPlayer), []);
+  assert.equal(helpPlayer.participants[1].helpBonus, 1);
+  assert.equal(helpPlayer.helpBonusTotal, 1);
+});
+
+test("projections are detached copies of internal state", () => {
+  const { manager } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.GROUP, dc: 10, participants: [p("a")] });
+  const projected = manager.projectFor(s, { isGM: true });
+  projected.groupSummary.passed = 99;
+  projected.participants[0].ownerUserIds.push("x");
+  assert.equal(s.groupSummary.passed, 0);
+  assert.deepEqual(s.participants[0].ownerUserIds, []);
+});
+
+// ---------- GM actions ----------
+
+test("GM rollFor rolls on behalf of a participant and may override trained-only", async () => {
+  const { manager, calls } = makeManager({ a: { natural: 14, modifier: 1 } });
+  const s = manager.createSession({ mode: CHECK_MODES.GROUP, dc: 10, participants: [p("a"), p("b")] });
+  const r = await manager.gmAction({
+    sessionId: s.sessionId,
+    action: "rollFor",
+    participantId: "a",
+    userId: "gm",
+    options: { allowUntrainedOverride: true },
+  });
+  assert.equal(r.participant.rolledByGM, true);
+  assert.equal(r.participant.rolledByUserId, "gm");
+  assert.equal(calls[0].options.allowUntrainedOverride, true);
+
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "b", options: { allowUntrainedOverride: true } });
+  assert.equal(calls[1].options.allowUntrainedOverride, false);
+});
+
+test("players cannot override the session-defined check", async () => {
+  const { manager, calls } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, skillKey: "perc", participants: [p("a")] });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "a", options: { skillKey: "luta", rollMode: "advantage" } });
+  assert.equal(calls[0].options.skillKey, "perc");
+  assert.equal(calls[0].options.rollMode, "advantage");
+});
+
+test("cancel blocks further rolls and close clears the active session", async () => {
+  const { manager } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
+  assert.equal(manager.getActiveSessionId(), s.sessionId);
+  await manager.gmAction({ sessionId: s.sessionId, action: "cancel" });
+  assert.equal(s.phase, "cancelled");
+  assert.equal(s.seq, 2);
+  await assert.rejects(manager.submitRoll({ sessionId: s.sessionId, participantId: "a" }), { code: "SESSION_CANCELLED" });
+
+  await manager.gmAction({ sessionId: s.sessionId, action: "close" });
+  assert.equal(s.closed, true);
+  assert.equal(manager.getActiveSession(), null);
+  assert.equal(s.seq, 3);
+  await assert.rejects(manager.gmAction({ sessionId: s.sessionId, action: "skip", participantId: "a" }), {
+    code: "SESSION_CLOSED",
+  });
+  assert.equal(manager.listSessions().length, 1);
+});
+
+test("createSession validates mode, participants and dc", () => {
+  const { manager } = makeManager();
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.OPPOSED, participants: [p("a")] }), {
+    code: "INVALID_MODE",
+  });
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [] }), {
+    code: "INVALID_PARTICIPANTS",
+  });
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a"), p("a")] }), {
+    code: "INVALID_PARTICIPANTS",
+  });
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, dc: "15", participants: [p("a")] }), {
+    code: "INVALID_DC",
+  });
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.HELP, participants: [p("h", "helper")] }), {
+    code: "INVALID_PARTICIPANTS",
+  });
+});
+
+test("createSession enforces mode cardinality", () => {
+  const { manager } = makeManager();
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a"), p("b")] }), {
+    code: "INVALID_PARTICIPANTS",
+  });
+  assert.throws(
+    () => manager.createSession({ mode: CHECK_MODES.HELP, participants: [p("l1", "leader"), p("l2", "leader")] }),
+    { code: "INVALID_PARTICIPANTS" },
+  );
+  // A role-less participant defaults to leader, so it cannot sneak in as an extra leader.
+  assert.throws(
+    () => manager.createSession({ mode: CHECK_MODES.HELP, participants: [p("l1", "leader"), p("x")] }),
+    { code: "INVALID_PARTICIPANTS" },
+  );
+});
+
+// ---------- Hardening regressions ----------
+
+test("superseded session rejects rolls and generations are monotonic", async () => {
+  const { manager } = makeManager();
+  const first = manager.createSession({ mode: CHECK_MODES.GROUP, participants: [p("a"), p("b")] });
+  await manager.submitRoll({ sessionId: first.sessionId, participantId: "a" });
+  const second = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("c")] });
+
+  assert.ok(Number.isInteger(first.generation));
+  assert.equal(second.generation, first.generation + 1);
+  assert.equal(first.closed, true);
+  assert.equal(first.superseded, true);
+  assert.equal(manager.getActiveSessionId(), second.sessionId);
+  assert.equal(manager.projectFor(second, { isGM: false }).generation, second.generation);
+  await assert.rejects(manager.submitRoll({ sessionId: first.sessionId, participantId: "b" }), {
+    code: "SESSION_CLOSED",
+  });
+  assert.equal(first.participants[1].status, "pending");
+});
+
+test("a roll in flight when its session is superseded is discarded", async () => {
+  const { manager } = makeManager({}, { delay: 5 });
+  const first = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
+  const pending = manager.submitRoll({ sessionId: first.sessionId, participantId: "a" });
+  await new Promise((r) => setTimeout(r, 1));
+  manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("b")] });
+  await assert.rejects(pending, { code: "SESSION_CLOSED" });
+  assert.equal(first.participants[0].status, "pending");
+});
+
+test("generationSeed keeps generations increasing across manager restarts", () => {
+  const manager = new SessionManager({ idGenerator: () => `g${++counter}`, generationSeed: 5000 });
+  assert.equal(manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] }).generation, 5001);
+});
+
+test("help mode: skipping the leader while awaiting helpers resolves immediately", async () => {
+  const { manager, calls } = makeManager();
+  const s = manager.createSession({
+    mode: CHECK_MODES.HELP,
+    dc: 15,
+    participants: [p("lead", "leader"), p("h1", "helper"), p("h2", "helper")],
+  });
+  await manager.gmAction({ sessionId: s.sessionId, action: "skip", participantId: "lead" });
+  assert.equal(s.phase, "resolved");
+  assert.equal(s.participants.every((x) => x.status === "skipped"), true);
+  await assert.rejects(manager.submitRoll({ sessionId: s.sessionId, participantId: "h1" }), {
+    code: "SESSION_RESOLVED",
+  });
+  assert.equal(calls.length, 0);
+});
+
+test("help mode: a late helper roll after advanceHelp is rejected", async () => {
+  const { manager, calls } = makeManager();
+  const s = manager.createSession({
+    mode: CHECK_MODES.HELP,
+    dc: 15,
+    participants: [p("lead", "leader"), p("h1", "helper")],
+  });
+  await manager.gmAction({ sessionId: s.sessionId, action: "advanceHelp" });
+  await assert.rejects(manager.submitRoll({ sessionId: s.sessionId, participantId: "h1" }), {
+    code: "PARTICIPANT_NOT_PENDING",
+  });
+  assert.equal(s.helpBonusTotal, 0);
+  assert.equal(calls.length, 0);
+});
+
+test("resolved sessions are close-only: cancel is rejected", async () => {
+  const { manager } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" });
+  await assert.rejects(manager.gmAction({ sessionId: s.sessionId, action: "cancel" }), { code: "SESSION_RESOLVED" });
+  assert.equal(s.cancelled, false);
+  assert.equal(s.phase, "resolved");
+  const closed = await manager.gmAction({ sessionId: s.sessionId, action: "close" });
+  assert.equal(closed.session.closed, true);
+});
+
+test("idempotency is keyed per participant and tolerates delimiter-like attemptIds", async () => {
+  const { manager, calls } = makeManager();
+  const s = manager.createSession({ mode: CHECK_MODES.GROUP, participants: [p("a"), p("a:x"), p("b")] });
+  const tricky = "x\u0000:y";
+  const first = await manager.submitRoll({ sessionId: s.sessionId, participantId: "a", attemptId: tricky });
+  const replay = await manager.submitRoll({ sessionId: s.sessionId, participantId: "a", attemptId: tricky });
+  assert.deepEqual([first.idempotent, replay.idempotent], [false, true]);
+  assert.equal(replay.participant.id, "a");
+
+  // Same attemptId reused by other participants must roll for real.
+  const other = await manager.submitRoll({ sessionId: s.sessionId, participantId: "a:x", attemptId: tricky });
+  const cross = await manager.gmAction({
+    sessionId: s.sessionId,
+    action: "rollFor",
+    participantId: "b",
+    options: { attemptId: tricky },
+  });
+  assert.equal(other.idempotent, false);
+  assert.deepEqual(Object.keys(cross).sort(), ["idempotent", "ok", "participant", "session"]);
+  assert.equal(cross.idempotent, false);
+  assert.equal(calls.length, 3);
+
+  const crossReplay = await manager.gmAction({
+    sessionId: s.sessionId,
+    action: "rollFor",
+    participantId: "b",
+    options: { attemptId: tricky },
+  });
+  assert.equal(crossReplay.idempotent, true);
+
+  for (const bad of ["", 42, {}]) {
+    await assert.rejects(manager.submitRoll({ sessionId: s.sessionId, participantId: "a", attemptId: bad }), {
+      code: "INVALID_ATTEMPT",
+    });
+  }
+});
+
+test("submitRoll forwards authorize to the evaluator and a denial leaves the participant pending", async () => {
+  const seen = [];
+  const manager = new SessionManager({
+    idGenerator: () => `auth${++counter}`,
+    rollEvaluator: async ({ participant, authorize }) => {
+      seen.push(participant.id);
+      if (!authorize?.({ id: participant.actorUuid })) throw Object.assign(new Error("no"), { code: "PERMISSION_DENIED" });
+      return { total: 10, natural: 10 };
+    },
+  });
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] });
+  await assert.rejects(manager.submitRoll({ sessionId: s.sessionId, participantId: "a", authorize: () => false }), {
+    code: "PERMISSION_DENIED",
+  });
+  assert.equal(s.participants[0].status, "pending");
+  const ok = await manager.submitRoll({ sessionId: s.sessionId, participantId: "a", authorize: () => true });
+  assert.equal(ok.participant.status, "rolled");
+  assert.deepEqual(seen, ["a", "a"]);
+});
+
+function deepNumbers(value) {
+  if (typeof value === "number") return [value];
+  if (!value || typeof value !== "object") return [];
+  return Object.values(value).flatMap(deepNumbers);
+}
+
+test("hiddenDc full audit: no secret reaches players, including rollJSON from the real adapter", async () => {
+  FakeRoll.nextD20 = [20];
+  const actor = makeActor();
+  const manager = new SessionManager({
+    idGenerator: () => `audit${++counter}`,
+    rollEvaluator: async ({ options }) => {
+      const { roll, ...rest } = await evaluateActorRoll(actor, { ...options, RollClass: FakeRoll });
+      return rest;
+    },
+  });
+  const configs = [
+    { mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] },
+    { mode: CHECK_MODES.GROUP, groupCriterion: GROUP_CRITERIA.MAJORITY, participants: [p("a"), p("b")] },
+    { mode: CHECK_MODES.HELP, participants: [p("lead", "leader"), p("h", "helper")] },
+  ];
+  for (const config of configs) {
+    const s = manager.createSession({ ...config, dc: 37, hiddenDc: true, skillKey: "perc" });
+    const ids = s.participants.map((x) => x.id).sort((x, y) => (x === "lead") - (y === "lead"));
+    const snapshots = [manager.projectFor(s, { isGM: false })];
+    for (const id of ids) {
+      await manager.submitRoll({ sessionId: s.sessionId, participantId: id });
+      snapshots.push(manager.projectFor(s, { isGM: false }));
+    }
+    assert.equal(s.phase, "resolved");
+    for (const snap of snapshots) {
+      assert.deepEqual(findSecretKeys(snap, "", { includeRollJSON: true }), [], config.mode);
+      assert.ok(!deepNumbers(snap).includes(37), `${config.mode}: hidden dc value leaked`);
+    }
+    const rolled = snapshots.at(-1).participants.filter((x) => x.rollJSON);
+    assert.equal(rolled.length, ids.length);
+    for (const x of rolled) assert.deepEqual(Object.keys(x.rollJSON).sort(), ["formula", "total"]);
+    assert.equal(manager.projectFor(s, { isGM: true }).dc, 37);
+  }
+});
+
+test("adapter rejects missing attributes and non-finite modifiers", () => {
+  const actor = makeActor({ withPrepareSkill: false });
+  assert.throws(() => prepareActorCheck(actor, { attributeKey: "sab" }), { code: "ATTRIBUTE_NOT_FOUND" });
+  assert.throws(() => prepareActorCheck(actor, { attributeKey: "toString" }), { code: "ATTRIBUTE_NOT_FOUND" });
+  assert.throws(() => prepareActorCheck(actor, { skillKey: "luta" }), { code: "SKILL_NOT_FOUND" });
+  assert.throws(() => prepareActorCheck(actor, { skillKey: "constructor" }), { code: "SKILL_NOT_FOUND" });
+
+  actor.system.atributos.for.value = Number.NaN;
+  assert.throws(() => prepareActorCheck(actor, { attributeKey: "for" }), { code: "INVALID_MODIFIER" });
+  delete actor.system.pericias.perc.value;
+  assert.throws(() => prepareActorCheck(actor, { skillKey: "perc" }), { code: "INVALID_MODIFIER" });
+});
+
+test("adapter rejects an alternate attribute when prepareSkill is unavailable", () => {
+  const actor = makeActor({ withPrepareSkill: false });
+  assert.throws(() => prepareActorCheck(actor, { skillKey: "refl", attributeKey: "car" }), {
+    code: "ALTERNATE_ATTRIBUTE_UNSUPPORTED",
+  });
+  assert.equal(prepareActorCheck(actor, { skillKey: "refl", attributeKey: "des" }).baseModifier, 4);
+});
+
+test("adapter ignores prototype-key roll modes and requires boolean take10 and finite totals", async () => {
+  FakeRoll.nextD20 = [10];
+  const actor = makeActor();
+  assert.equal(buildCheckFormula({ baseModifier: 1, rollMode: "toString" }), "1d20 + 1");
+  const r = await evaluateActorRoll(actor, { skillKey: "perc", rollMode: "toString", RollClass: FakeRoll });
+  assert.equal(r.formula, "1d20 + 5");
+  assert.equal(r.rollMode, "normal");
+
+  await assert.rejects(evaluateActorRoll(actor, { skillKey: "perc", take10: "true", RollClass: FakeRoll }), {
+    code: "INVALID_TAKE10",
+  });
+  class NaNRoll extends FakeRoll {
+    async evaluate() {
+      this.total = Number.NaN;
+      return this;
+    }
+  }
+  await assert.rejects(evaluateActorRoll(actor, { skillKey: "perc", RollClass: NaNRoll }), { code: "INVALID_ROLL" });
+});
+
+test("adapter only resolves ofic to a concrete Oficio entry", () => {
+  const actor = makeActor();
+  assert.equal(prepareActorCheck(actor, { skillKey: "ofic", oficioKey: "ofi1" }).skillKey, "ofi1");
+  for (const bad of ["ofic", "perc", "toString", "missing"]) {
+    assert.throws(() => prepareActorCheck(actor, { skillKey: "ofic", oficioKey: bad }), { code: "OFICIO_UNRESOLVED" });
+  }
+  assert.throws(() => prepareActorCheck(actor, { skillKey: "ofic" }), { code: "OFICIO_UNRESOLVED" });
+
+  const single = makeActor();
+  delete single.system.pericias.alqu;
+  assert.equal(prepareActorCheck(single, { skillKey: "ofic" }).skillKey, "ofi1");
+});
