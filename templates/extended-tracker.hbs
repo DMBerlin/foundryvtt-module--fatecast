@@ -1,0 +1,110 @@
+<div class="fc-xt fc-xt--{{status}} {{#if minimized}}is-minimized{{/if}} {{#if verdictsHidden}}is-verdicts-hidden{{/if}}" data-extended-id="{{extendedId}}">
+  {{#if minimized}}
+  <div class="fc-xt-pill" data-fc-drag role="status" aria-live="polite">
+    <span class="fc-xt-pill__sigil" aria-hidden="true"><i class="fa-solid fa-hourglass-half"></i></span>
+    <span class="fc-xt-pill__body">
+      <span class="fc-xt-pill__title">{{title}}</span>
+      <span class="fc-xt-pill__summary">{{summary}}</span>
+    </span>
+    {{#if terminal}}
+    <span class="fc-xt-pill__status fc-xt-pill__status--{{banner.kind}}" title="{{statusLabel}}">
+      <i class="fa-solid {{banner.icon}}" aria-hidden="true"></i><span class="fc-sr-only">{{statusLabel}}</span>
+    </span>
+    {{/if}}
+    <button type="button" class="fc-xt-icon-btn" data-action="toggleMinimize"
+            title="{{toggleLabel}}" aria-label="{{toggleLabel}}" aria-expanded="false">
+      <i class="fa-solid {{toggleIcon}}" aria-hidden="true"></i>
+    </button>
+  </div>
+  {{else}}
+  <header class="fc-xt-header" data-fc-drag>
+    <span class="fc-xt-badge"><i class="fa-solid fa-hourglass-half" aria-hidden="true"></i> {{badgeLabel}}</span>
+    {{#if dcBadge}}
+    <span class="fc-xt-dc {{#if dcBadge.sealed}}is-sealed{{/if}}">
+      {{#if dcBadge.sealed}}<i class="fa-solid fa-lock" aria-hidden="true"></i> {{/if}}{{dcBadge.label}}
+    </span>
+    {{/if}}
+    <button type="button" class="fc-xt-icon-btn" data-action="toggleMinimize"
+            title="{{toggleLabel}}" aria-label="{{toggleLabel}}" aria-expanded="true">
+      <i class="fa-solid {{toggleIcon}}" aria-hidden="true"></i>
+    </button>
+  </header>
+
+  <h2 class="fc-xt-title">{{title}}</h2>
+  <p class="fc-xt-status" role="status" aria-live="polite">{{statusLabel}}</p>
+
+  {{#if verdictsHidden}}
+  <div class="fc-xt-hidden-progress" role="status">
+    <i class="fa-solid fa-eye-slash" aria-hidden="true"></i> {{hiddenProgressLabel}}
+  </div>
+  {{else}}
+  <div class="fc-xt-tracks {{#if useNumericProgress}}is-numeric{{/if}}">
+    <div class="fc-xt-track fc-xt-track--success" aria-label="{{successesLabel}} {{successCount}}">
+      <span class="fc-xt-track__label">{{successesLabel}}</span>
+      {{#if useNumericProgress}}
+      <span class="fc-xt-meter" aria-hidden="true"><span class="fc-xt-meter__fill" style="width: {{successPercent}}%"></span></span>
+      {{else}}
+      <span class="fc-xt-pips" aria-hidden="true">
+        {{#each successPips}}<span class="fc-xt-pip {{#if filled}}is-filled{{/if}}"></span>{{/each}}
+      </span>
+      {{/if}}
+      <span class="fc-xt-track__count">{{successCount}}</span>
+    </div>
+    <div class="fc-xt-track fc-xt-track--failure" aria-label="{{failuresLabel}} {{failureCount}}">
+      <span class="fc-xt-track__label">{{failuresLabel}}</span>
+      {{#if useNumericProgress}}
+      <span class="fc-xt-meter" aria-hidden="true"><span class="fc-xt-meter__fill" style="width: {{failurePercent}}%"></span></span>
+      {{else}}
+      <span class="fc-xt-pips" aria-hidden="true">
+        {{#each failurePips}}<span class="fc-xt-pip {{#if filled}}is-filled{{/if}}"></span>{{/each}}
+      </span>
+      {{/if}}
+      <span class="fc-xt-track__count">{{failureCount}}</span>
+    </div>
+  </div>
+  {{/if}}
+
+  {{#if banner}}
+  <div class="fc-xt-banner fc-xt-banner--{{banner.kind}}" role="status">
+    <i class="fa-solid {{banner.icon}}" aria-hidden="true"></i> {{banner.label}}
+  </div>
+  {{/if}}
+
+  <section class="fc-xt-history">
+    <h3 class="fc-xt-history__title">{{historyLabel}}</h3>
+    {{#if hasStages}}
+    <ol class="fc-xt-stages">
+      {{#each stages}}
+      <li class="fc-xt-stage fc-xt-stage--{{outcome}}" data-stage-id="{{key}}">
+        <span class="fc-xt-stage__number">{{number}}</span>
+        <span class="fc-xt-stage__who">
+          <span class="fc-xt-stage__name">{{name}}</span>
+          {{#if label}}<span class="fc-xt-stage__label">{{label}}</span>{{/if}}
+        </span>
+        <span class="fc-xt-stage__total">{{total}}</span>
+        <span class="fc-xt-stage__outcome" title="{{outcomeLabel}}">
+          <i class="fa-solid {{icon}}" aria-hidden="true"></i><span class="fc-sr-only">{{outcomeLabel}}</span>
+        </span>
+      </li>
+      {{/each}}
+    </ol>
+    {{else}}
+    <p class="fc-xt-empty">{{emptyLabel}}</p>
+    {{/if}}
+  </section>
+
+  {{#if controls}}
+  <footer class="fc-xt-controls">
+    <button type="button" class="fc-xt-btn fc-xt-btn--primary" data-action="nextStage" {{#if controls.next.disabled}}disabled{{/if}}>
+      <i class="fa-solid fa-forward-step" aria-hidden="true"></i> {{controls.next.label}}
+    </button>
+    <button type="button" class="fc-xt-btn" data-action="undoStage" {{#if controls.undo.disabled}}disabled{{/if}}>
+      <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> {{controls.undo.label}}
+    </button>
+    <button type="button" class="fc-xt-btn fc-xt-btn--danger" data-action="closeExtended" title="{{controls.close.title}}">
+      <i class="fa-solid fa-flag-checkered" aria-hidden="true"></i> {{controls.close.label}}
+    </button>
+  </footer>
+  {{/if}}
+  {{/if}}
+</div>
