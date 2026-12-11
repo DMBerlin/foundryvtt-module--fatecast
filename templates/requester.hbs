@@ -1,6 +1,185 @@
-<section class="fatecast-requester">
-  <header class="fatecast-requester__header">
-    <h2>{{localize "FATECAST.Title"}}</h2>
-    <p>{{localize "FATECAST.Subtitle"}}</p>
-  </header>
+{{#if isCheck}}
+<section class="fc-req-part fc-req-check">
+  <div class="fc-req-block">
+    <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Resistances"}}</h3>
+    <div class="fc-req-resistances">
+      {{#each resistances}}
+      <button type="button" class="fc-chip fc-resistance {{#if active}}is-active{{/if}}" data-action="pickResistance" data-key="{{key}}" aria-pressed="{{active}}">
+        <i class="fa-solid fa-shield-halved" inert></i> {{label}}
+      </button>
+      {{/each}}
+    </div>
+  </div>
+
+  <div class="fc-req-block">
+    <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Mode"}}</h3>
+    <div class="fc-segmented fc-segmented--wrap" role="group">
+      {{#each modes}}
+      <button type="button" class="{{#if active}}is-active{{/if}}" data-action="setMode" data-mode="{{value}}" aria-pressed="{{active}}">{{localize label}}</button>
+      {{/each}}
+    </div>
+  </div>
+
+  <div class="fc-req-block">
+    <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Check"}}</h3>
+    <div class="fc-segmented" role="group">
+      <button type="button" class="{{#if isSkill}}is-active{{/if}}" data-action="setCheckType" data-type="skill" aria-pressed="{{isSkill}}">{{localize "FATECAST.Requester.Check.Skill"}}</button>
+      <button type="button" class="{{#if isAttribute}}is-active{{/if}}" data-action="setCheckType" data-type="attribute" aria-pressed="{{isAttribute}}">{{localize "FATECAST.Requester.Check.Attribute"}}</button>
+    </div>
+
+    {{#if isSkill}}
+    <input type="search" class="fc-skill-search" data-field="skillFilter" value="{{skillFilter}}" placeholder="{{localize "FATECAST.Requester.Check.SearchPlaceholder"}}" autocomplete="off">
+    <div class="fc-skill-list">
+      {{#each skillGroups}}
+      <div class="fc-skill-group" data-skill-group="{{id}}">
+        <h4>{{localize label}}</h4>
+        <div class="fc-skill-options">
+          {{#each skills}}
+          <button type="button" class="fc-skill {{#if active}}is-active{{/if}}" data-action="pickSkill" data-key="{{key}}" data-search="{{search}}" aria-pressed="{{active}}">
+            {{label}}{{#if st}} <span class="fc-st-mark" data-tooltip="{{localize "FATECAST.Requester.Check.TrainedOnlyHint"}}">ST</span>{{/if}}
+          </button>
+          {{/each}}
+        </div>
+      </div>
+      {{else}}
+      <p class="fc-empty">{{localize "FATECAST.Requester.Check.NoSkills"}}</p>
+      {{/each}}
+    </div>
+    <label class="fc-field fc-field--inline">
+      <span>{{localize "FATECAST.Requester.Check.AltAttribute"}}</span>
+      <select data-field="altAttribute">
+        {{#each altAttributes}}
+        <option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>
+        {{/each}}
+      </select>
+    </label>
+    {{else}}
+    <div class="fc-attribute-chips">
+      {{#each attributes}}
+      <button type="button" class="fc-chip {{#if active}}is-active{{/if}}" data-action="pickAttribute" data-key="{{key}}" aria-pressed="{{active}}">{{label}}</button>
+      {{/each}}
+    </div>
+    {{/if}}
+  </div>
 </section>
+{{/if}}
+
+{{#if isRules}}
+<section class="fc-req-part fc-req-rules">
+  <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Rules"}}</h3>
+  <label class="fc-field">
+    <span>{{localize "FATECAST.Requester.Rules.Title"}}</span>
+    <input type="text" data-field="title" value="{{title}}" placeholder="{{localize "FATECAST.Requester.Rules.TitlePlaceholder"}}" maxlength="120">
+  </label>
+
+  <div class="fc-field">
+    <span>{{localize "FATECAST.Requester.Rules.DC"}}</span>
+    <div class="fc-dc-row">
+      <input type="number" class="fc-dc-input {{#if dcInvalid}}is-invalid{{/if}}" data-field="dc" value="{{dc}}" min="{{dcMin}}" max="{{dcMax}}" step="1" placeholder="—" aria-invalid="{{dcInvalid}}">
+      {{#each dcPresets}}
+      <button type="button" class="fc-chip fc-dc-chip {{#if active}}is-active{{/if}}" data-action="setDc" data-dc="{{value}}" aria-pressed="{{active}}">{{value}}</button>
+      {{/each}}
+      <button type="button" class="fc-chip fc-chip--ghost" data-action="clearDc" data-tooltip="{{localize "FATECAST.Requester.Rules.ClearDCHint"}}">
+        <i class="fa-solid fa-eraser" inert></i> {{localize "FATECAST.Requester.Rules.ClearDC"}}
+      </button>
+    </div>
+    <small class="fc-open-check" {{#unless isOpenCheck}}hidden{{/unless}}>{{localize "FATECAST.Requester.Rules.OpenCheck"}}</small>
+  </div>
+
+  <label class="fc-check">
+    <input type="checkbox" data-field="hiddenDc" {{#if hiddenDc}}checked{{/if}}>
+    <span>{{localize "FATECAST.Requester.Rules.HiddenDC"}}</span>
+    <small>{{localize "FATECAST.Requester.Rules.HiddenDCHint"}}</small>
+  </label>
+  <label class="fc-check">
+    <input type="checkbox" data-field="allowTake10" {{#if allowTake10}}checked{{/if}}>
+    <span>{{localize "FATECAST.Requester.Rules.AllowTake10"}}</span>
+  </label>
+
+  {{#if isGroup}}
+  <label class="fc-field">
+    <span>{{localize "FATECAST.Requester.Rules.GroupCriterion"}}</span>
+    <select data-field="groupCriterion">
+      {{#each criteria}}
+      <option value="{{value}}" {{#if selected}}selected{{/if}}>{{localize label}}</option>
+      {{/each}}
+    </select>
+  </label>
+  {{/if}}
+
+  <div class="fc-field">
+    <span>{{localize "FATECAST.Requester.Rules.Delivery"}}</span>
+    <div class="fc-segmented" role="group">
+      {{#each deliveries}}
+      <button type="button" class="{{#if active}}is-active{{/if}}" data-action="setDelivery" data-delivery="{{value}}" aria-pressed="{{active}}">{{localize label}}</button>
+      {{/each}}
+    </div>
+  </div>
+</section>
+{{/if}}
+
+{{#if isTargets}}
+<section class="fc-req-part fc-req-targets">
+  <h3 class="fc-req-heading">{{localize "FATECAST.Requester.Sections.Targets"}}</h3>
+  <div class="fc-target-quick">
+    <button type="button" data-action="selectAllPCs"><i class="fa-solid fa-users" inert></i> {{localize "FATECAST.Requester.Targets.AllPCs"}}</button>
+    <button type="button" data-action="selectCanvasTokens"><i class="fa-solid fa-expand" inert></i> {{localize "FATECAST.Requester.Targets.Selected"}}</button>
+    <button type="button" data-action="clearTargets"><i class="fa-solid fa-xmark" inert></i> {{localize "FATECAST.Requester.Targets.Clear"}}</button>
+  </div>
+  {{#if isHelp}}<p class="fc-hint">{{localize "FATECAST.Requester.Targets.HelpHint"}}</p>{{/if}}
+
+  <ul class="fc-target-list">
+    {{#each targets}}
+    <li class="fc-target {{#if included}}is-included{{/if}}" data-target-id="{{id}}">
+      <div class="fc-target-select">
+        {{#if ../isHelp}}
+        <label class="fc-role-toggle" data-tooltip="{{localize "FATECAST.Requester.Targets.Leader"}}">
+          <input type="radio" name="fc-leader-{{../appId}}" data-field="leader" value="{{id}}" {{#if isLeader}}checked{{/if}}>
+          <i class="fa-solid fa-crown" inert></i>
+        </label>
+        <label class="fc-role-toggle" data-tooltip="{{localize "FATECAST.Requester.Targets.Helper"}}">
+          <input type="checkbox" data-field="helper" value="{{id}}" {{#if isHelper}}checked{{/if}} {{#if isLeader}}disabled{{/if}}>
+          <i class="fa-solid fa-handshake-angle" inert></i>
+        </label>
+        {{else}}
+        <input type="checkbox" data-field="target" value="{{id}}" {{#if included}}checked{{/if}} aria-label="{{name}}">
+        {{/if}}
+      </div>
+      <img class="fc-target-img" src="{{img}}" alt="" loading="lazy">
+      <div class="fc-target-info">
+        <span class="fc-target-name">{{name}}</span>
+        <span class="fc-badges">
+          {{#if isPC}}<span class="fc-badge fc-badge--pc">{{localize "FATECAST.Requester.Targets.PC"}}</span>{{else}}<span class="fc-badge fc-badge--npc">{{localize "FATECAST.Requester.Targets.NPC"}}</span>{{/if}}
+          {{#if isConnected}}<span class="fc-online" data-tooltip="{{localize "FATECAST.Requester.Targets.Online"}}"></span>{{/if}}
+          {{#if isLeader}}<span class="fc-badge fc-badge--role">{{localize "FATECAST.Requester.Targets.Leader"}}</span>{{/if}}
+          {{#if isHelper}}<span class="fc-badge fc-badge--role">{{localize "FATECAST.Requester.Targets.Helper"}}</span>{{/if}}
+        </span>
+      </div>
+      <div class="fc-target-preview">
+        {{#if preview}}
+        <span class="fc-mod {{#if preview.negative}}is-negative{{/if}}" data-tooltip="{{preview.tooltip}}">{{preview.modifier}}</span>
+        {{#if preview.attribute}}<span class="fc-mod-attr">{{preview.attribute}}</span>{{/if}}
+        {{#if preview.untrainedBlocked}}<span class="fc-pill fc-pill--warn" data-tooltip="{{localize "FATECAST.Requester.Preview.UntrainedHint"}}"><i class="fa-solid fa-triangle-exclamation" inert></i> {{localize "FATECAST.Requester.Preview.Untrained"}}</span>{{/if}}
+        {{else if previewError}}
+        <span class="fc-mod is-unknown">?</span>
+        {{/if}}
+      </div>
+    </li>
+    {{else}}
+    <li class="fc-empty">{{localize "FATECAST.Requester.Targets.Empty"}}</li>
+    {{/each}}
+  </ul>
+</section>
+{{/if}}
+
+{{#if isFooter}}
+<footer class="fc-req-part fc-req-footer">
+  <div class="fc-req-status">
+    <span class="fc-count"><i class="fa-solid fa-user-check" inert></i> {{participantCount}}</span>
+    {{#each issues}}<span class="fc-issue">{{localize this}}</span>{{/each}}
+  </div>
+  <button type="button" class="fc-submit" data-action="submit" {{#unless canSubmit}}disabled{{/unless}}>
+    {{#if submitting}}<i class="fa-solid fa-spinner fa-spin" inert></i> {{localize "FATECAST.Requester.Submit.Sending"}}{{else}}<i class="fa-solid fa-dice-d20" inert></i> {{localize submitLabel}}{{/if}}
+  </button>
+</footer>
+{{/if}}

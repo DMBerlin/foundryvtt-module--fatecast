@@ -52,6 +52,136 @@
       "CriticalFailure": "Critical Failure",
       "Recorded": "Result Recorded",
       "Tie": "Technical Tie"
+    },
+    "Requester": {
+      "WindowTitle": "Fatecast — Request Check",
+      "Sections": {
+        "Resistances": "Resistances (1 click)",
+        "Mode": "Mode",
+        "Check": "Check",
+        "Rules": "Difficulty & Rules",
+        "Targets": "Targets"
+      },
+      "Check": {
+        "Skill": "Skill",
+        "Attribute": "Attribute",
+        "SearchPlaceholder": "Search skill…",
+        "NoSkills": "No skills available.",
+        "TrainedOnlyHint": "Trained Only",
+        "AltAttribute": "Alternative attribute",
+        "DefaultAttribute": "Skill default"
+      },
+      "SkillGroups": {
+        "Resistances": "Resistances",
+        "General": "General Skills",
+        "Crafts": "Crafts"
+      },
+      "Rules": {
+        "Title": "Title / Prompt",
+        "TitlePlaceholder": "e.g. Sense the ambush",
+        "DC": "DC",
+        "ClearDC": "Open",
+        "ClearDCHint": "Clear the DC (open check, no verdict)",
+        "OpenCheck": "Open check: no DC and no verdict.",
+        "HiddenDC": "Hide DC",
+        "HiddenDCHint": "Players see neither the DC nor the success/failure verdict.",
+        "AllowTake10": "Allow Take 10",
+        "GroupCriterion": "Group criterion",
+        "Delivery": "Delivery"
+      },
+      "Criteria": {
+        "Individual": "Individual (each on their own)",
+        "Majority": "Majority (more than half)",
+        "All": "Everyone must pass"
+      },
+      "Targets": {
+        "AllPCs": "Connected PCs",
+        "Selected": "Selected tokens",
+        "Clear": "Clear",
+        "Empty": "No targets available in the scene.",
+        "PC": "PC",
+        "NPC": "NPC",
+        "Online": "Player connected",
+        "Leader": "Leader",
+        "Helper": "Helper",
+        "HelpHint": "Pick 1 Leader (crown) and at least 1 Helper (hands).",
+        "NoCanvasSelection": "No tokens selected on the canvas.",
+        "NoConnectedPCs": "No connected player characters.",
+        "Vanished": "Some selected targets are no longer in the scene: {names}. Review the selection and submit again."
+      },
+      "Preview": {
+        "Untrained": "Trained Only",
+        "UntrainedHint": "This character is untrained in this skill, which requires training."
+      },
+      "Validation": {
+        "NoSkill": "Pick a skill.",
+        "NoAttribute": "Pick an attribute.",
+        "NoTargets": "Select at least one target.",
+        "NoLeader": "Pick the Leader.",
+        "NoHelpers": "Pick at least 1 Helper.",
+        "InvalidSkill": "The chosen skill is not available.",
+        "InvalidAttribute": "The chosen attribute is not available.",
+        "InvalidDC": "The DC must be a whole number (or blank for an open check)."
+      },
+      "Submit": {
+        "Popup": "Request (Popup)",
+        "Chat": "Request in Chat",
+        "Sending": "Sending…"
+      },
+      "Errors": {
+        "GMOnly": "Only the GM can open the Fatecast Requester.",
+        "StartFailed": "Failed to start the check: {error}"
+      }
+    },
+    "Chat": {
+      "DefaultTitle": "Check Requested",
+      "DC": {
+        "Value": "DC {dc}",
+        "Open": "Open Check",
+        "Hidden": "DC ??",
+        "HiddenGMHint": "DC and verdict hidden from players."
+      },
+      "Status": {
+        "Pending": "Waiting",
+        "Skipped": "Skipped",
+        "Cancelled": "Check cancelled",
+        "Completed": "Check completed"
+      },
+      "Role": {
+        "Leader": "Leader",
+        "Helper": "Helper"
+      },
+      "Natural": "Natural",
+      "Controls": {
+        "Bonus": "Bonus",
+        "BonusHint": "Situational bonus (-30 to +30)",
+        "RollMode": "Roll mode",
+        "Roll": "Roll",
+        "RollFor": "Roll for PC",
+        "Skip": "Skip",
+        "Cancel": "Cancel check"
+      },
+      "RollMode": {
+        "Normal": "Normal",
+        "Advantage": "Advantage (2d20 high)",
+        "Disadvantage": "Disadvantage (2d20 low)",
+        "Take10": "Take 10"
+      },
+      "Group": {
+        "Individual": "Individual",
+        "Majority": "Majority",
+        "All": "Everyone",
+        "Passed": "Successes",
+        "Failed": "Failures",
+        "Pending": "Pending"
+      },
+      "Cancel": {
+        "Title": "Cancel check",
+        "Confirm": "Cancel this check for all players?"
+      },
+      "Errors": {
+        "ActionFailed": "Fatecast action failed: {error}"
+      }
     }
   }
 }
