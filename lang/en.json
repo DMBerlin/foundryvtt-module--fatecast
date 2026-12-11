@@ -15,23 +15,23 @@
       "ChatLogMode": {
         "Name": "Chat Log Output",
         "Hint": "Controls how completed checks are posted to the chat log.",
-        "NativeAndSummary": "Native T20 roll + Fatecast summary card",
+        "NativeAndSummary": "Fatecast operational card + consolidated summary",
         "SummaryOnly": "Fatecast summary card only",
-        "NativeOnly": "Native T20 roll only"
+        "NativeOnly": "Plain roll message only"
       },
       "Nat20Rule": {
-        "Name": "Natural 20 / Natural 1 on Skills",
-        "Hint": "Saving throws always use automatic success/failure (T20 JDA). This option controls skills and ability checks.",
-        "HighlightOnly": "Visual & audio highlight only (RAW T20)",
-        "AutoSuccessFailure": "Auto-success on 20 / Auto-failure on 1"
+        "Name": "Natural 20 / Natural 1 on Checks",
+        "Hint": "In Tormenta20 JDA (p. 221), natural 20 is automatic success and natural 1 is automatic failure on checks. You may switch skills to visual highlight only.",
+        "AutoSuccessFailure": "Auto-success on 20 / Auto-failure on 1 (RAW T20 JDA)",
+        "HighlightOnly": "Visual & audio highlight only on skills (house rule)"
       },
       "MuteAudio": {
         "Name": "Mute Sound Effects",
-        "Hint": "Disables Fatecast sound effects for this client only."
+        "Hint": "Disables Fatecast sound effects for this browser only."
       },
       "UseDiceSoNice": {
         "Name": "Use Dice So Nice! in Popup",
-        "Hint": "When enabled, rolls the player's customized 3D die via Dice So Nice! before stacking modifiers."
+        "Hint": "When enabled, rolls the 3D die via Dice So Nice! before stacking modifiers."
       }
     },
     "Modes": {

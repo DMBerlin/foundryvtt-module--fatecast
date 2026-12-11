@@ -21,8 +21,8 @@ export const CHAT_LOG_MODES = Object.freeze({
 });
 
 export const NAT20_RULES = Object.freeze({
-  HIGHLIGHT_ONLY: "highlight_only",
   AUTO_SUCCESS_FAILURE: "auto_success_failure",
+  HIGHLIGHT_ONLY: "highlight_only",
 });
 
 export const CHECK_MODES = Object.freeze({
@@ -33,12 +33,19 @@ export const CHECK_MODES = Object.freeze({
   EXTENDED: "extended",
 });
 
+export const GROUP_CRITERIA = Object.freeze({
+  INDIVIDUAL: "individual",
+  MAJORITY: "majority",
+  ALL: "all",
+});
+
 export const DELIVERY_MODES = Object.freeze({
   POPUP: "popup",
   CHAT: "chat",
 });
 
-export const T20_RESISTANCES = Object.freeze(["fort", "ref", "vont"]);
+// Verified against tormenta20 v1.6.6 / v1.6.7 (CONFIG.T20.pericias).
+export const T20_RESISTANCES = Object.freeze(["fort", "refl", "vont"]);
 
 export const T20_ATTRIBUTES = Object.freeze(["for", "des", "con", "int", "sab", "car"]);
 

@@ -15,23 +15,23 @@
       "ChatLogMode": {
         "Name": "Registro no Chat",
         "Hint": "Controla como os resultados dos testes são publicados no histórico do chat.",
-        "NativeAndSummary": "Rolagem nativa do T20 + Card resumo Fatecast",
+        "NativeAndSummary": "Card operacional Fatecast + resumo consolidado",
         "SummaryOnly": "Apenas Card resumo Fatecast",
-        "NativeOnly": "Apenas rolagem nativa do T20"
+        "NativeOnly": "Apenas rolagem simples no chat"
       },
       "Nat20Rule": {
-        "Name": "20 Natural / 1 Natural em Perícias",
-        "Hint": "Resistências sempre seguem sucesso/falha automática (T20 JDA). Esta opção controla perícias e atributos.",
-        "HighlightOnly": "Apenas destaque visual e sonoro (RAW T20)",
-        "AutoSuccessFailure": "Sucesso automático no 20 / Falha automática no 1"
+        "Name": "20 Natural / 1 Natural em Testes",
+        "Hint": "No Tormenta20 JDA (p. 221), 20 natural é sucesso automático e 1 natural é falha automática em testes. Você pode alterar para apenas destaque visual em perícias.",
+        "AutoSuccessFailure": "Sucesso automático no 20 / Falha automática no 1 (RAW T20 JDA)",
+        "HighlightOnly": "Apenas destaque visual e sonoro em perícias (regra da casa)"
       },
       "MuteAudio": {
         "Name": "Silenciar Efeitos Sonoros",
-        "Hint": "Desativa os efeitos sonoros do Fatecast apenas para este cliente."
+        "Hint": "Desativa os efeitos sonoros do Fatecast apenas para este navegador."
       },
       "UseDiceSoNice": {
         "Name": "Usar Dice So Nice! no Popup",
-        "Hint": "Quando ativo, rola o dado 3D personalizado do jogador via Dice So Nice! antes de empilhar os bônus."
+        "Hint": "Quando ativo, rola o dado 3D via Dice So Nice! antes de empilhar os bônus."
       }
     },
     "Modes": {

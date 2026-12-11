@@ -40,10 +40,10 @@ export function registerSettings() {
     scope: "world",
     config: true,
     type: String,
-    default: NAT20_RULES.HIGHLIGHT_ONLY,
+    default: NAT20_RULES.AUTO_SUCCESS_FAILURE,
     choices: {
-      [NAT20_RULES.HIGHLIGHT_ONLY]: "FATECAST.Settings.Nat20Rule.HighlightOnly",
       [NAT20_RULES.AUTO_SUCCESS_FAILURE]: "FATECAST.Settings.Nat20Rule.AutoSuccessFailure",
+      [NAT20_RULES.HIGHLIGHT_ONLY]: "FATECAST.Settings.Nat20Rule.HighlightOnly",
     },
   });
 
