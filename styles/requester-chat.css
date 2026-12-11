@@ -1074,3 +1074,87 @@
   gap: 0.25rem;
   width: 100%;
 }
+
+/* ------------------------------------------------------------------ */
+/* Anti-spoiler reveal: rows whose 3D/Popup dice are still tumbling on  */
+/* this client stay masked until they land (local DOM only).           */
+/* ------------------------------------------------------------------ */
+
+.fatecast-chat-card .fc-row.is-revealing .fc-total,
+.fatecast-chat-card .fc-row.is-revealing .fc-verdict,
+.fatecast-chat-card .fc-row.is-revealing .fc-margin,
+.fatecast-chat-card .fc-row.is-revealing .fc-badge--help,
+.fatecast-chat-card .fc-row.is-revealing .fc-gm-reveal,
+.fatecast-chat-card .fc-row.is-revealing .fc-status:not([data-fc-rolling-badge]) {
+  display: none !important;
+}
+
+.fatecast-chat-card .fc-status--rolling {
+  color: var(--fcx-accent);
+  border: 1px solid color-mix(in srgb, var(--fcx-accent) 55%, transparent);
+  animation: fc-chat-rolling-pulse 1.1s ease-in-out infinite;
+}
+
+/* Session-level outcomes would spoil the rows still tumbling. */
+.fatecast-chat-card.is-revealing-session .fc-card-group,
+.fatecast-chat-card.is-revealing-session .fc-opposed-result,
+.fatecast-chat-card.is-revealing-session .fc-opposed-reason,
+.fatecast-chat-card.is-revealing-session .fc-opposed-notice,
+.fatecast-chat-card.is-revealing-session .fc-help-total,
+.fatecast-chat-card.is-revealing-session .fc-banner--completed,
+.fatecast-chat-card.is-revealing-session .fc-banner--neutral,
+.fatecast-chat-card.is-revealing-session .fc-badge--help-aggregate,
+.fatecast-chat-card.is-revealing-session .fc-badge--help-locked,
+.fatecast-chat-card.is-revealing-session[data-opposed-round] .fc-row .fc-verdict {
+  display: none !important;
+}
+
+/* GM controls that announce or advance the outcome wait for the reveal (Cancel stays). */
+.fatecast-chat-card.is-revealing-session .fc-opposed-actions,
+.fatecast-chat-card.is-revealing-session [data-fc-action="nextOpposedRound"],
+.fatecast-chat-card.is-revealing-session [data-fc-action="resolveOpposedTie"],
+.fatecast-chat-card.is-revealing-session [data-fc-action="close"] {
+  display: none !important;
+}
+
+.fatecast-chat-card.is-revealing-session .fc-row.is-opposed-winner,
+.fatecast-chat-card.is-revealing-session .fc-row.is-opposed-loser,
+.fatecast-chat-card.is-revealing-session .fc-row.is-opposed-tie {
+  border-color: var(--fcx-line);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.fatecast-chat-card.is-revealing-session .fc-card-opposed.is-tiebreaker {
+  border-color: var(--fcx-line);
+  background: none;
+}
+
+.fatecast-chat-card .fc-row.is-unmasked .fc-row-result,
+.fatecast-chat-card.is-unmasked .fc-card-group,
+.fatecast-chat-card.is-unmasked .fc-card-opposed,
+.fatecast-chat-card.is-unmasked .fc-card-help,
+.fatecast-chat-card.is-unmasked .fc-card-footer {
+  animation: fc-chat-unmask 0.35s ease-out;
+}
+
+@keyframes fc-chat-rolling-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@keyframes fc-chat-unmask {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fatecast-chat-card .fc-status--rolling,
+  .fatecast-chat-card .fc-row.is-unmasked .fc-row-result,
+  .fatecast-chat-card.is-unmasked .fc-card-group,
+  .fatecast-chat-card.is-unmasked .fc-card-opposed,
+  .fatecast-chat-card.is-unmasked .fc-card-help,
+  .fatecast-chat-card.is-unmasked .fc-card-footer {
+    animation: none;
+  }
+}

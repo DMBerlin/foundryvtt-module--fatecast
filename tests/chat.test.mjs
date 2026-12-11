@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MODULE_ID } from "../scripts/constants.mjs";
-import { recentSessionCards } from "../scripts/chat.mjs";
+import { applyRevealMask, recentSessionCards } from "../scripts/chat.mjs";
+import { RevealGate } from "../scripts/reveal-gate.mjs";
+import { readFileSync } from "node:fs";
+import { fakeCard } from "./fake-dom.mjs";
 
 const gm = { id: "gm", isGM: true };
 const player = { id: "pl", isGM: false };
@@ -22,5 +25,52 @@ test("orphan sweep: ordinary chat traffic never hides a Fatecast card", () => {
     assert.deepEqual(recentSessionCards(undefined), []);
   } finally {
     globalThis.game = saved;
+  }
+});
+
+test("chat reveal: held rows are masked with a localized Rolling badge and unmask live", () => {
+  const saved = globalThis.game;
+  globalThis.game = { i18n: { localize: (key) => `L:${key}` } };
+  const gate = new RevealGate({ setTimeout: () => 0, clearTimeout: () => {} });
+  try {
+    const card = fakeCard(["a", "b"]);
+    const [rowA, rowB] = card.querySelectorAll(".fc-row[data-participant-id]");
+    const token = gate.hold("s1", "a");
+    applyRevealMask(card, "s1", gate);
+    assert.equal(rowA.classList.contains("is-revealing"), true);
+    assert.equal(rowB.classList.contains("is-revealing"), false);
+    assert.equal(card.classList.contains("is-revealing-session"), true);
+    const badges = card.querySelectorAll("[data-fc-rolling-badge]");
+    assert.equal(badges.length, 1);
+    assert.equal(badges[0].textContent, "L:FATECAST.Chat.Status.Rolling");
+    // Re-applying never duplicates the badge.
+    applyRevealMask(card, "s1", gate);
+    assert.equal(card.querySelectorAll("[data-fc-rolling-badge]").length, 1);
+
+    gate.release("s1", "a", token);
+    applyRevealMask(card, "s1", gate);
+    assert.equal(rowA.classList.contains("is-revealing"), false);
+    assert.equal(rowA.classList.contains("is-unmasked"), true, "a live unmask fades in");
+    assert.equal(rowB.classList.contains("is-unmasked"), false, "never-masked rows do not animate");
+    assert.equal(card.classList.contains("is-revealing-session"), false);
+    assert.equal(card.classList.contains("is-unmasked"), true);
+    assert.equal(card.querySelectorAll("[data-fc-rolling-badge]").length, 0);
+    // A different session's holds never mask this card.
+    gate.hold("s2", "a");
+    applyRevealMask(card, "s1", gate);
+    assert.equal(rowA.classList.contains("is-revealing"), false);
+  } finally {
+    globalThis.game = saved;
+  }
+});
+
+test("chat reveal: Rolling badge is localized and masking CSS hides outcome spoilers", () => {
+  for (const lang of ["en", "pt-BR"]) {
+    const json = JSON.parse(readFileSync(new URL(`../lang/${lang}.json`, import.meta.url), "utf8"));
+    assert.equal(typeof json.FATECAST.Chat.Status.Rolling, "string");
+  }
+  const css = readFileSync(new URL("../styles/requester-chat.css", import.meta.url), "utf8");
+  for (const selector of [".fc-row.is-revealing .fc-total", ".fc-row.is-revealing .fc-verdict", ".fc-row.is-revealing .fc-gm-reveal", ".is-revealing-session .fc-card-group", ".is-revealing-session .fc-opposed-result", ".is-revealing-session .fc-banner--completed"]) {
+    assert.ok(css.includes(selector), `missing mask rule ${selector}`);
   }
 });

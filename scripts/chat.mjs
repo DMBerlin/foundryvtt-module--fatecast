@@ -15,6 +15,7 @@ import {
 import { isParticipantRollable } from "./session.mjs";
 import { describeOpposedSession, opposedResultOf, opposedSideOf } from "./opposed.mjs";
 import { projectSessionForAudience } from "./t20/rules.mjs";
+import { revealAttemptKey, revealGate } from "./reveal-gate.mjs";
 
 const TEMPLATE = `modules/${MODULE_ID}/templates/chat-card.hbs`;
 const CARD_TYPE = "sessionCard";
@@ -192,6 +193,8 @@ function buildPublicView(gmSession) {
       helpBonusApplied: finiteOrNull(raw.helpBonusApplied) ?? (isLeader ? helpBonusTotal : null),
       helpBonus: isHelperRow && raw.status === PARTICIPANT_STATUS.ROLLED ? finiteOrNull(raw.helpBonus) : null,
       take10: Boolean(raw.take10),
+      // Public attempt identity (never a result), so each client can tell a fresh roll from history.
+      attemptKey: raw.status === PARTICIPANT_STATUS.ROLLED ? revealAttemptKey(gmSession, raw) : null,
     };
   });
   return projected;
@@ -215,6 +218,8 @@ function buildCardContext(view) {
         p.role === PARTICIPANT_ROLES.HELPER
           ? (finiteOrNull(p.helpBonus) === null ? null : signed(p.helpBonus))
           : p.helpBonusApplied ? signed(p.helpBonusApplied) : null,
+      // The leader's badge sums the helpers' results, so it is masked while any of them tumbles.
+      helpAggregate: p.role !== PARTICIPANT_ROLES.HELPER,
     };
     // Hidden DC: no natural-20/1 styling either, so the public card stays visually neutral.
     if (hiddenDc) {
@@ -449,6 +454,17 @@ function rowPermitted(row) {
 
 const ROW_CONTROLS = ".fc-roll-controls [data-fc-action]";
 
+/**
+ * GM controls that announce or advance the outcome (tiebreaker, closing a completed check):
+ * unavailable while any roll of the session is still tumbling on this client. Cancel stays.
+ */
+const OUTCOME_ACTIONS = new Set(["nextOpposedRound", "resolveOpposedTie", "close"]);
+
+/** Whether `action` must wait for this session's pending reveals before it can run. */
+export function isOutcomeActionBlocked(action, sessionId, gate = revealGate) {
+  return OUTCOME_ACTIONS.has(action) && gate.hasHeldForSession(sessionId);
+}
+
 /** Applies ownership and in-flight lock state to every control of a rendered card. */
 function applyCardState(card, sessionId) {
   const isGM = Boolean(game.user?.isGM);
@@ -470,10 +486,11 @@ function applyCardState(card, sessionId) {
     ["nextOpposedRound", OPPOSED_LOCK],
     ["resolveOpposedTie", OPPOSED_LOCK],
   ];
+  const revealing = revealGate.hasHeldForSession(sessionId);
   for (const [action, lock] of cardActions) {
     const locked = inFlight.has(lockKey(sessionId, lock));
     for (const button of card.querySelectorAll(`[data-fc-action='${action}']`)) {
-      button.disabled = locked || !isGM;
+      button.disabled = locked || !isGM || (revealing && OUTCOME_ACTIONS.has(action));
       button.classList.toggle("is-busy", locked);
     }
   }
@@ -557,6 +574,7 @@ function onCardClick(event) {
   const sessionId = trustedSessionId(card);
   if (!sessionId) return;
   const action = button.dataset.fcAction;
+  if (isOutcomeActionBlocked(action, sessionId)) return;
   const row = button.closest("[data-participant-id]");
   const participantId = row?.dataset.participantId ?? null;
   const cardRound = Number(card.dataset.opposedRound);
@@ -706,6 +724,119 @@ function revealGroupSummaryForGM(card, summary) {
   card.querySelector(".fc-card-participants")?.after(block);
 }
 
+/**
+ * Masks the rows whose 3D/Popup dice are still tumbling on this client (total, verdict, crit
+ * styling, help contribution, GM hidden-DC overlay) behind a "Rolling…" badge, and the
+ * session-level outcome while any of them is held. Purely local DOM: the message is untouched.
+ */
+export function applyRevealMask(card, sessionId, gate = revealGate) {
+  if (!card || !sessionId) return;
+  const doc = card.ownerDocument ?? globalThis.document;
+  for (const row of card.querySelectorAll(".fc-row[data-participant-id]")) {
+    const held = gate.isHeld(sessionId, row.dataset.participantId);
+    const wasHeld = row.classList.contains("is-revealing");
+    row.classList.toggle("is-revealing", held);
+    const result = row.querySelector(".fc-row-result");
+    const badge = result?.querySelector("[data-fc-rolling-badge]") ?? null;
+    if (held) {
+      row.classList.remove("is-unmasked");
+      if (result && !badge && doc) {
+        const el = doc.createElement("span");
+        el.className = "fc-status fc-status--rolling";
+        el.dataset.fcRollingBadge = "";
+        el.textContent = game.i18n.localize("FATECAST.Chat.Status.Rolling");
+        result.appendChild(el);
+      }
+    } else {
+      badge?.remove();
+      if (wasHeld) row.classList.add("is-unmasked");
+    }
+  }
+  const sessionHeld = gate.hasHeldForSession(sessionId);
+  const wasSessionHeld = card.classList.contains("is-revealing-session");
+  card.classList.toggle("is-revealing-session", sessionHeld);
+  if (sessionHeld) {
+    card.classList.remove("is-unmasked");
+    // Re-enabled by applyCardState once every reveal has landed.
+    for (const button of card.querySelectorAll("[data-fc-action]")) {
+      if (OUTCOME_ACTIONS.has(button.dataset.fcAction)) button.disabled = true;
+    }
+  } else if (wasSessionHeld) card.classList.add("is-unmasked");
+}
+
+/**
+ * A live render of a card (not the chat history) showing a fresh attempt this client has not
+ * settled yet: its session refetch is still in flight, so mask the row briefly until the
+ * projection decides whether it animates here. Never for take-10 rows or terminal cards.
+ */
+export function holdProvisionalRows(card, sessionId, { live = false, gate = revealGate, mayAnimate = null } = {}) {
+  if (!live || !card || !sessionId || typeof mayAnimate !== "function") return 0;
+  if (["fc-state-cancelled", "fc-state-closed", "fc-state-superseded"].some((c) => card.classList.contains(c))) return 0;
+  let held = 0;
+  for (const row of card.querySelectorAll(".fc-row[data-attempt-key]")) {
+    const participantId = row.dataset.participantId;
+    const attemptKey = row.dataset.attemptKey;
+    if (!participantId || !attemptKey || row.dataset.take10 === "true") continue;
+    if (gate.isHeld(sessionId, participantId) || gate.isKnown(sessionId, participantId, attemptKey)) continue;
+    let animates = false;
+    try {
+      animates = Boolean(mayAnimate({ sessionId, participantId }));
+    } catch (err) {
+      console.error(`${MODULE_ID} | reveal prediction failed`, err);
+    }
+    if (animates && gate.holdProvisional(sessionId, participantId, attemptKey)) held += 1;
+  }
+  return held;
+}
+
+/** Predicts whether this client animates a row (set by the entrypoint; none by default). */
+let revealPredictor = null;
+/** Server time from which rendered card changes are live rather than chat history; null before ready. */
+let liveSince = null;
+/** ChatMessage ids created/updated after ready -> server time of that change. */
+const liveChanges = new Map();
+const LIVE_CHANGE_WINDOW_MS = 10000;
+
+const serverNow = () => {
+  const time = globalThis.game?.time?.serverTime;
+  return Number.isFinite(time) ? time : Date.now();
+};
+
+export function configureChatReveal({ mayAnimate = null } = {}) {
+  revealPredictor = typeof mayAnimate === "function" ? mayAnimate : null;
+}
+
+/** Called once the module is ready and the chat log hydrated: later card renders are live. */
+export function markChatLive() {
+  liveSince ??= serverNow();
+}
+
+function recordLiveChange(message) {
+  if (liveSince === null || !message?.id || !verifiedSessionId(message)) return;
+  const now = serverNow();
+  liveChanges.set(message.id, now);
+  for (const [id, at] of liveChanges) if (now - at > LIVE_CHANGE_WINDOW_MS) liveChanges.delete(id);
+}
+
+/** Initial load and scroll-back render history (changed before ready); never masked provisionally. */
+function isLiveRender(message) {
+  if (liveSince === null) return false;
+  const changedAt = liveChanges.get(message?.id);
+  if (Number.isFinite(changedAt) && serverNow() - changedAt <= LIVE_CHANGE_WINDOW_MS) return true;
+  const modified = message?._stats?.modifiedTime;
+  return Number.isFinite(modified) && modified >= liveSince;
+}
+
+/** Re-applies the reveal mask to every live card of a session (RevealGate change listener). */
+export function refreshChatReveals(sessionId) {
+  const cards = globalThis.document?.querySelectorAll?.(".fatecast-chat-card[data-session-id]") ?? [];
+  for (const card of cards) {
+    if (cardMeta.get(card)?.sessionId !== sessionId) continue;
+    applyRevealMask(card, sessionId);
+    applyCardState(card, sessionId);
+  }
+}
+
 function stripCardControls(card) {
   for (const el of card.querySelectorAll("[data-fc-action], .fc-roll-controls")) el.remove();
 }
@@ -749,6 +880,8 @@ function onRenderChatMessageHTML(message, html) {
 
   adaptCardForViewer(card, sessionId);
   revealHiddenDcForGM(card, sessionId);
+  holdProvisionalRows(card, sessionId, { live: isLiveRender(message), mayAnimate: revealPredictor });
+  applyRevealMask(card, sessionId);
   if (card.dataset.fcBound !== "true") {
     card.dataset.fcBound = "true";
     card.addEventListener("click", onCardClick);
@@ -828,4 +961,7 @@ export function initChatHooks() {
   hooksRegistered = true;
   Hooks.on("renderChatMessageHTML", onRenderChatMessageHTML);
   Hooks.on("deleteChatMessage", onDeleteChatMessage);
+  Hooks.on("createChatMessage", recordLiveChange);
+  Hooks.on("updateChatMessage", recordLiveChange);
+  revealGate.onChange(refreshChatReveals);
 }

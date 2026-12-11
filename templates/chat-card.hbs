@@ -18,13 +18,13 @@
 
   <ol class="fc-card-participants{{#if isOpposed}} fc-card-participants--opposed{{/if}}">
     {{#each participants}}
-    <li class="fc-row fc-row--{{state}}{{#if side}} fc-row--side-{{side}}{{/if}}{{#if opposedResult}} is-opposed-{{opposedResult}}{{/if}}" data-participant-id="{{id}}" data-actor-uuid="{{actorUuid}}" data-token-uuid="{{tokenUuid}}" data-can-roll="{{canRoll}}">
+    <li class="fc-row fc-row--{{state}}{{#if side}} fc-row--side-{{side}}{{/if}}{{#if opposedResult}} is-opposed-{{opposedResult}}{{/if}}" data-participant-id="{{id}}" data-actor-uuid="{{actorUuid}}" data-token-uuid="{{tokenUuid}}" data-can-roll="{{canRoll}}"{{#if isRolled}}{{#if attemptKey}} data-attempt-key="{{attemptKey}}"{{/if}}{{#if take10}} data-take10="true"{{/if}}{{/if}}>
       <div class="fc-row-main">
         <img class="fc-row-img" src="{{img}}" alt="" loading="lazy">
         <span class="fc-row-name">{{name}}</span>
         {{#if roleLabel}}<span class="fc-badge fc-badge--role">{{localize roleLabel}}</span>{{/if}}
         {{#if modifierText}}<span class="fc-badge fc-badge--sheet" data-tooltip="{{localize "FATECAST.Popup.Badge.Modifier"}}">{{modifierText}}</span>{{/if}}
-        {{#if helpText}}<span class="fc-badge fc-badge--help">{{localize "FATECAST.Popup.Medal.Help"}} {{helpText}}</span>{{/if}}
+        {{#if helpText}}<span class="fc-badge fc-badge--help{{#if helpAggregate}} fc-badge--help-aggregate{{/if}}">{{localize "FATECAST.Popup.Medal.Help"}} {{helpText}}</span>{{/if}}
         <span class="fc-row-result">
           {{#if isRolled}}
           <span class="fc-total {{#if isNat20}}is-nat20{{/if}}{{#if isNat1}} is-nat1{{/if}}" {{#if natural}}data-tooltip="{{localize "FATECAST.Chat.Natural"}}: {{natural}}"{{/if}}>{{total}}</span>
@@ -84,7 +84,7 @@
   {{#if helpSummary}}
   <div class="fc-card-help">
     <span class="fc-help-total">{{localize "FATECAST.Chat.Help.Total"}}: <strong>{{helpSummary.total}}</strong></span>
-    {{#if helpSummary.frozen}}<span class="fc-badge fc-badge--help">{{localize "FATECAST.Chat.Help.Locked"}}</span>{{/if}}
+    {{#if helpSummary.frozen}}<span class="fc-badge fc-badge--help fc-badge--help-locked">{{localize "FATECAST.Chat.Help.Locked"}}</span>{{/if}}
   </div>
   {{/if}}
 

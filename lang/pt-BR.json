@@ -183,7 +183,8 @@
         "WaitingHelpers": "Aguardando ajudantes",
         "Closed": "Teste encerrado",
         "Superseded": "Substituído por um novo teste",
-        "Ended": "Teste encerrado (o Mestre recarregou)"
+        "Ended": "Teste encerrado (o Mestre recarregou)",
+        "Rolling": "Rolando…"
       },
       "Role": {
         "Leader": "Líder",

@@ -12,17 +12,17 @@
   </button>
   {{/if}}
   {{#if showOpposedTiebreak}}
-  <button type="button" class="fc-btn fc-btn--primary" data-action="gmNextOpposedRound" data-opposed-round="{{opposedRound}}">
+  <button type="button" class="fc-btn fc-btn--primary" data-action="gmNextOpposedRound" data-opposed-round="{{opposedRound}}" {{#if tiebreakLocked}}disabled{{/if}}>
     <i class="fa-solid fa-rotate" aria-hidden="true"></i> {{localize "FATECAST.Opposed.NextRound"}}
   </button>
   <span class="fc-gmbar__group" role="group" aria-label="{{localize "FATECAST.Opposed.ResolveTie"}}">
-    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="a" title="{{localize "FATECAST.Opposed.ResolveTie"}}">
+    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="a" {{#if tiebreakLocked}}disabled{{/if}} title="{{localize "FATECAST.Opposed.ResolveTie"}}">
       <i class="fa-solid fa-trophy" aria-hidden="true"></i> {{sideAName}}
     </button>
-    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="b" title="{{localize "FATECAST.Opposed.ResolveTie"}}">
+    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="b" {{#if tiebreakLocked}}disabled{{/if}} title="{{localize "FATECAST.Opposed.ResolveTie"}}">
       <i class="fa-solid fa-trophy" aria-hidden="true"></i> {{sideBName}}
     </button>
-    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="tie" title="{{localize "FATECAST.Opposed.ResolveTie"}}">
+    <button type="button" class="fc-btn fc-btn--ghost" data-action="gmResolveOpposedTie" data-opposed-round="{{opposedRound}}" data-winner="tie" {{#if tiebreakLocked}}disabled{{/if}} title="{{localize "FATECAST.Opposed.ResolveTie"}}">
       <i class="fa-solid fa-equals" aria-hidden="true"></i> {{localize "FATECAST.Verdict.Tie"}}
     </button>
   </span>

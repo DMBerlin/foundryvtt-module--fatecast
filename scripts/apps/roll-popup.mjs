@@ -29,6 +29,8 @@ import {
   updateDsnConfinement,
 } from "../dice/dsn-bridge.mjs";
 import { mountDsnPreview } from "../dice/dsn-preview.mjs";
+import { revealGate, revealRound } from "../reveal-gate.mjs";
+import { rollMotionPlan } from "../dice/motion-policy.mjs";
 import {
   animateNativeD20,
   prefersReducedMotion,
@@ -697,6 +699,8 @@ function buildView(session, st) {
     showAdvance: helpPhase1,
     helpersDone: helpPhase1 && helpers.every((h) => !isPending(h)),
     showOpposedTiebreak: Boolean(opposedState?.awaitingTiebreaker),
+    // The outcome is not announced while any roll of the session is still tumbling.
+    tiebreakLocked: isRevealPending(session, st),
     opposedRound: opposedState?.round ?? null,
     sideAName: opposedState ? (participants.find((p) => p.id === opposedState.sideAId)?.name ?? "") : "",
     sideBName: opposedState ? (participants.find((p) => p.id === opposedState.sideBId)?.name ?? "") : "",
@@ -722,6 +726,11 @@ function buildView(session, st) {
 
 // `landing` only gates a one-shot entrance animation; it must never force a re-render by itself.
 const signatureReplacer = (key, value) => (key === "landing" ? undefined : value);
+
+/** A roll of this session is still animating here (Popup stage or held Chat reveal). */
+function isRevealPending(session, st) {
+  return Boolean(st.heroLock) || st.animating.size > 0 || revealGate.hasHeldForSession(session?.sessionId);
+}
 
 function partSignature(partId, view) {
   if (!view) return "";
@@ -835,6 +844,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     this.#releaseDsnStage();
     if (!this.#programmaticClose && this.fcState.sessionId) dismissedSessionId = this.fcState.sessionId;
     disposeState(this.fcState);
+    this.#flushCompletions();
     if (popup === this) popup = null;
   }
 
@@ -855,6 +865,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     this.#destroyDsnPreview();
     this.#releaseDsnStage();
     disposeState(this.fcState);
+    this.#flushCompletions();
     try {
       await this.close({ animate: false });
     } catch {
@@ -1014,6 +1025,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     invalidateVisuals(st);
     this.#releaseDsnStage();
     for (const pid of pids) {
+      this.#flushCompletions({ participantId: pid });
       const current = this.#participant(pid);
       const visual = st.lastVisual.get(pid);
       if (participantKey(current) !== null) st.revealed.set(pid, participantKey(current));
@@ -1032,6 +1044,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       this.#destroyDsnPreview();
       this.#releaseDsnStage();
       disposeState(this.fcState);
+      this.#flushCompletions();
       this.fcState = freshState(projected.sessionId);
       this.fcState.minimized = minimized;
       this.#signatures = {};
@@ -1117,27 +1130,91 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
    * Claims and plays one roll visual. Resolves `false` only when the event was not claimed
    * (closed popup, other session, malformed); once claimed (including duplicates of an
    * already-claimed attempt) it resolves `true`, even if later superseded or closed.
+   * A claimed event's optional `evt.onComplete` runs exactly once, when its reveal lands or is
+   * cancelled, superseded, closed or fails; an unclaimed event never calls it.
+   * Optional `evt.isCurrent()` discards stale work (claimed, nothing animates); optional
+   * `evt.onBeginPlayback()` runs right before the dice animate and aborts them when `false`.
    */
   async playVisual(evt) {
     const st = this.fcState;
     if (this.#closed || st.disposed || !this.rendered || !this.session) return false;
     if (!evt?.participantId || evt.sessionId !== st.sessionId) return false;
-    const identity = visualIdentity(evt);
-    if (st.seenVisuals.has(identity)) return true;
-    st.seenVisuals.add(identity);
-    if (st.seenVisuals.size > SEEN_VISUALS_MAX) st.seenVisuals.delete(st.seenVisuals.values().next().value);
-    // Opened after the roll (first sync already revealed it): show the settled result, never replay.
-    const current = this.#participant(evt.participantId);
-    const settledKey = participantKey(current);
-    if (evt.attemptId && current?.attemptId === evt.attemptId && settledKey && st.revealed.get(current.id) === settledKey) {
-      return true;
-    }
+    const complete = this.#trackCompletion(evt.onComplete, evt.participantId);
     try {
-      await this.#runVisual(evt, st);
-    } catch (err) {
-      console.error(`${MODULE_ID} | roll visual failed`, err);
+      // Stale work (newer attempt or round, torn down): consumed without touching the
+      // participant's active stage, and never handed back as an unclaimed visual.
+      if (!this.#isVisualCurrent(evt)) return true;
+      const identity = visualIdentity(evt);
+      if (st.seenVisuals.has(identity)) return true;
+      st.seenVisuals.add(identity);
+      if (st.seenVisuals.size > SEEN_VISUALS_MAX) st.seenVisuals.delete(st.seenVisuals.values().next().value);
+      // Opened after the roll (first sync already revealed it): show the settled result, never replay.
+      const current = this.#participant(evt.participantId);
+      const settledKey = participantKey(current);
+      if (evt.attemptId && current?.attemptId === evt.attemptId && settledKey && st.revealed.get(current.id) === settledKey) {
+        return true;
+      }
+      // A newer attempt supersedes this participant's previous visual: never leave its Chat
+      // reveal waiting on a stale (possibly still awaiting 3D dice) sequence.
+      this.#flushCompletions({ participantId: evt.participantId, except: complete });
+      try {
+        await this.#runVisual(evt, st);
+      } catch (err) {
+        console.error(`${MODULE_ID} | roll visual failed`, err);
+      }
+      return true;
+    } finally {
+      complete();
+    }
+  }
+
+  /**
+   * The event still targets the latest attempt and round of the mounted session, and its
+   * optional `evt.isCurrent()` (the orchestrator's authority) agrees.
+   */
+  #isVisualCurrent(evt) {
+    if (typeof evt.isCurrent === "function" && !evt.isCurrent()) return false;
+    const current = this.#participant(evt.participantId);
+    if (evt.attemptId && current && current.attemptId !== evt.attemptId) return false;
+    if (evt.session?.mode === CHECK_MODES.OPPOSED && this.session?.mode === CHECK_MODES.OPPOSED) {
+      if (revealRound(evt.session) !== revealRound(this.session)) return false;
     }
     return true;
+  }
+
+  /** Repaints the reveal-dependent controls (RevealGate change listener). */
+  refreshRevealState() {
+    if (this.#closed || this.fcState.disposed || !this.rendered) return;
+    this.#refresh().catch((err) => console.error(`${MODULE_ID} | popup refresh failed`, err));
+  }
+
+  /** In-flight `onComplete` callbacks -> participantId, flushed when superseded or the popup closes. */
+  #completions = new Map();
+
+  /**
+   * Wraps `callback` so it runs at most once: on completion, or when its visual is superseded,
+   * its session replaced, or the popup closes.
+   */
+  #trackCompletion(callback, participantId = null) {
+    if (typeof callback !== "function") return () => {};
+    const complete = () => {
+      if (!this.#completions.delete(complete)) return;
+      try {
+        callback();
+      } catch (err) {
+        console.error(`${MODULE_ID} | roll visual completion failed`, err);
+      }
+    };
+    this.#completions.set(complete, participantId);
+    return complete;
+  }
+
+  /** Runs pending completions (all, or one participant's except `except`). */
+  #flushCompletions({ participantId = null, except = null } = {}) {
+    for (const [complete, pid] of [...this.#completions]) {
+      if (complete === except || (participantId !== null && pid !== participantId)) continue;
+      complete();
+    }
   }
 
   async #runVisual(evt, st) {
@@ -1190,6 +1267,9 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
         ? stageEl?.querySelector(`[data-fc-hero="${cssEscape(pid)}"]`)
         : stageEl?.querySelector(`[data-fc-card="${cssEscape(pid)}"]`);
       if (!target || (isHero && this.#view?.heroId !== pid)) return;
+      // Revalidated after the render, then the Chat hold starts playing right as the dice move.
+      if (!this.#isVisualCurrent(evt)) return;
+      if (typeof evt.onBeginPlayback === "function" && !evt.onBeginPlayback()) return;
 
       const ctx = { isStale, showCrit, signal: abort.signal };
       completed = isHero ? await this.#animateHero(target, data, ctx) : await this.#animateCard(target, data, ctx);
@@ -1273,13 +1353,13 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       take10: data.take10,
     };
     // A hero stage that cannot hold the 3D dice keeps the native d20 rather than a blank altar.
-    const useDsn =
-      !data.take10 &&
-      data.roll &&
-      !prefersReducedMotion() &&
-      !this.fcState.minimized &&
-      isDsnAvailable() &&
-      (!stageElement || canConfineToStage(stageElement));
+    const plan = rollMotionPlan({
+      take10: data.take10,
+      hasRoll: Boolean(data.roll),
+      dsnAvailable: isDsnAvailable(),
+      reducedMotion: prefersReducedMotion(),
+    });
+    const useDsn = plan.dsn && !this.fcState.minimized && (!stageElement || canConfineToStage(stageElement));
     // The live preview yields the altar: hidden while the 3D throw plays there, gone for a native tumble.
     const previewAtStart = this.#dsnPreview;
     if (stageElement) {
@@ -1623,13 +1703,19 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     await this.sendGmAction("advanceHelp", null, target);
   }
 
+  /** Tiebreaker decisions wait until every roll of the session has landed. */
+  #tiebreakLocked() {
+    return isRevealPending(this.session, this.fcState);
+  }
+
   static async #onGmNextOpposedRound(event, target) {
+    if (this.#tiebreakLocked()) return;
     await this.sendGmAction("nextOpposedRound", null, target);
   }
 
   static async #onGmResolveOpposedTie(event, target) {
     const winner = target?.dataset?.winner;
-    if (!["a", "b", "tie"].includes(winner)) return;
+    if (!["a", "b", "tie"].includes(winner) || this.#tiebreakLocked()) return;
     await this.sendGmAction("resolveOpposedTie", null, target, { winner });
   }
 
@@ -1684,8 +1770,10 @@ export function syncPopupSession(projectedSession, eventType = null) {
     if (popup?.isClosed) popup = null;
     // Closed / superseded / cancelled sessions (or a terminal event) end this session's popup.
     if (isSessionTerminal(projected) || TERMINAL_EVENTS.has(eventType)) {
-      // A personal Popup lets the player's own in-flight reveal land before it goes away.
-      if (popup?.sessionId === projected.sessionId && isPersonalIndividualSession(projected) && !projected.superseded) {
+      // A personal Popup lets the player's own in-flight reveal land before it goes away; a
+      // cancelled check has nothing left to reveal and closes right away.
+      const cancelled = Boolean(projected.cancelled) || projected.phase === SESSION_PHASES.CANCELLED;
+      if (popup?.sessionId === projected.sessionId && isPersonalIndividualSession(projected) && !projected.superseded && !cancelled) {
         await popup.whenVisualsSettled();
       }
       return closeInternal(projected.sessionId);
@@ -1720,7 +1808,9 @@ export function syncPopupSession(projectedSession, eventType = null) {
  * Plays the cinematic roll sequence for one participant. Resolves `true` whenever the popup
  * claimed the event (including duplicates of an already-claimed attempt, or playback later
  * superseded/closed), and `false` only when no popup handled it — callers may then use the
- * DSN bridge without risking a duplicate 3D roll.
+ * DSN bridge without risking a duplicate 3D roll. When claimed, the optional
+ * `rollVisualEvent.onComplete` runs exactly once as the reveal lands (or is cancelled,
+ * superseded, closed or fails); when not claimed it is never called.
  */
 export function playRollVisual(rollVisualEvent) {
   return new Promise((resolve) => {
@@ -1731,6 +1821,10 @@ export function playRollVisual(rollVisualEvent) {
     }).catch(() => resolve(false));
   });
 }
+
+revealGate.onChange((sessionId) => {
+  if (popup && !popup.isClosed && popup.sessionId === sessionId) popup.refreshRevealState();
+});
 
 export function closePopup() {
   return enqueue(() => closeInternal());

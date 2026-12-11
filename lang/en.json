@@ -183,7 +183,8 @@
         "WaitingHelpers": "Waiting for helpers",
         "Closed": "Check closed",
         "Superseded": "Replaced by a new check",
-        "Ended": "Check ended (the GM reloaded)"
+        "Ended": "Check ended (the GM reloaded)",
+        "Rolling": "Rolling…"
       },
       "Role": {
         "Leader": "Leader",
