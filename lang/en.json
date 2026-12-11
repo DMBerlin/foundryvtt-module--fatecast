@@ -111,6 +111,7 @@
         "Leader": "Leader",
         "Helper": "Helper",
         "HelpHint": "Pick 1 Leader (crown) and at least 1 Helper (hands).",
+        "PersonalPopupHint": "Each player gets their own cinematic Popup; follow every result in the Chat.",
         "NoCanvasSelection": "No tokens selected on the canvas.",
         "NoConnectedPCs": "No connected player characters.",
         "Vanished": "Some selected targets are no longer in the scene: {names}. Review the selection and submit again."
@@ -145,7 +146,8 @@
         "Value": "DC {dc}",
         "Open": "Open Check",
         "Hidden": "DC ??",
-        "HiddenGMHint": "DC and verdict hidden from players."
+        "HiddenGMHint": "DC and verdict hidden from players.",
+        "HiddenValue": "DC {dc} (hidden)"
       },
       "Status": {
         "Pending": "Waiting",
@@ -161,11 +163,13 @@
         "Helper": "Helper"
       },
       "Natural": "Natural",
+      "Margin": "Margin {margin}",
       "Controls": {
         "Roll": "Roll",
         "RollFor": "Roll for PC",
         "Skip": "Skip",
-        "Cancel": "Cancel check"
+        "Cancel": "Cancel check",
+        "Close": "Close check"
       },
       "Group": {
         "Individual": "Individual",

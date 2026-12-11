@@ -1,7 +1,7 @@
 // Foundry v14 transport: intent travels to the active GM via CONFIG.queries; the GM
 // broadcasts only player-safe projections over game.socket.
 import { MODULE_ID, NAT20_RULES, SETTINGS, SOCKET_NAME } from "./constants.mjs";
-import { SESSION_EVENTS, SessionManager } from "./session.mjs";
+import { SESSION_EVENTS, SessionFreshnessGate, SessionManager } from "./session.mjs";
 import { canUserRollForActor, evaluateActorRoll, prepareActorCheck, resolveActor } from "./t20/adapter.mjs";
 
 export const QUERIES = Object.freeze({
@@ -18,6 +18,8 @@ export const SOCKET_EVENTS = Object.freeze({
 let manager = null;
 let initialized = false;
 let latestSession = null;
+// Orders snapshots and remembers ended sessions, so a delayed response cannot reopen them.
+const freshness = new SessionFreshnessGate();
 // Bumped on every applied update so a delayed `null` refetch cannot clear newer state.
 let localUpdateCounter = 0;
 const listeners = new Set();
@@ -143,23 +145,9 @@ async function query(queryName, payload) {
   return activeGM.query(queryName, payload);
 }
 
-function finiteOrZero(value) {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-// Orders updates by (generation, seq). Equal versions are accepted so a GM refetch can
-// replace a player-safe payload with the full GM view of the same state.
-function isNewer(projected) {
-  if (!latestSession) return true;
-  const gen = finiteOrZero(projected.generation);
-  const latestGen = finiteOrZero(latestSession.generation);
-  if (gen !== latestGen) return gen > latestGen;
-  if (projected.sessionId !== latestSession.sessionId) return false;
-  return finiteOrZero(projected.seq) >= finiteOrZero(latestSession.seq);
-}
-
 export function applyLocal(eventType, projectedSession) {
-  if (projectedSession && !isNewer(projectedSession)) return;
+  if (!freshness.accepts(projectedSession)) return;
+  freshness.record(projectedSession ?? null);
   localUpdateCounter += 1;
   latestSession = projectedSession ?? null;
   for (const listener of listeners) {

@@ -20,7 +20,7 @@
 
 | Modo | Regra T20 JDA | Comportamento no Fatecast |
 |---|---|---|
-| **Individual (1 PJ)** | `1d20 + Perícia/Atributo` vs CD (ou aberto `dc: null`) | Suporta atributo alternativo via `prepareSkill` (sem mutar ficha) e bloqueio/aviso de *Somente Treinado* (`skill.st && !skill.treinado`). |
+| **Individual (1..N PJs)** | `1d20 + Perícia/Atributo` vs CD (ou aberto `dc: null`) | Cada PJ é avaliado isoladamente (sem `groupSummary`). Com vários PJs no Popup, cada jogador alvo recebe um Popup cinematográfico pessoal focado nos próprios PJs; Mestre e espectadores acompanham tudo pelo card de Chat. Suporta atributo alternativo via `prepareSkill` (sem mutar ficha) e bloqueio/aviso de *Somente Treinado* (`skill.st && !skill.treinado`). |
 | **Resistência (Atalho)** | `fort`, `refl`, `vont` (chaves reais do `tormenta20` 1.6.7) | Atalho de 1 clique (individual ou grupo). 20/1 natural são sempre sucesso/falha automática. |
 | **Grupo (Esforço Individual)** | N PJs contra a mesma CD | Critérios: `individual`, `majority` (maioria estrita `> 50%`, excluindo pulados/AFK) ou `all` (todos elegíveis; conjunto vazio nunca retorna sucesso por vacuidade). |
 | **Teste com Ajuda (2 Fases)** | Ajudantes rolam contra **CD 10**: `+1` no sucesso e `+1` extra a cada `+10` (`10–19=+1`, `20–29=+2`…) | **Fase 1:** Ajudantes finalizam (ou são pulados pelo GM) e os bônus congelam. **Fase 2:** bônus encaixam nos slots do Líder antes da rolagem principal. |

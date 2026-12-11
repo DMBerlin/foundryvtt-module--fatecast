@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CHECK_MODES, GROUP_CRITERIA, NAT20_RULES, SESSION_PHASES, SOCKET_NAME } from "../scripts/constants.mjs";
-import { SessionManager, isParticipantRollable, isSessionClosed } from "../scripts/session.mjs";
+import {
+  SessionFreshnessGate,
+  SessionManager,
+  isParticipantRollable,
+  isSessionClosed,
+  isSessionTerminal,
+} from "../scripts/session.mjs";
 import {
   buildCheckFormula,
   clampSituationalBonus,
@@ -262,6 +268,51 @@ test("individual open roll (dc null) resolves without a verdict", async () => {
   assert.equal(participant.success, null);
   assert.equal(session.phase, "resolved");
   assert.equal(session.seq, 2);
+});
+
+test("multi-PJ individual resolves per participant without a group verdict", async () => {
+  const { manager } = makeManager({
+    a: { natural: 15, modifier: 2 }, // 17 vs 15 -> success
+    b: { natural: 4, modifier: 3 }, // 7 vs 15 -> failure
+  });
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, dc: 15, participants: [p("a"), p("b"), p("c")] });
+  const a = (await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" })).participant;
+  assert.equal(a.success, true);
+  assert.equal(a.rolledAtSeq, s.seq);
+  assert.equal(s.phase, "awaiting_rolls");
+  await manager.gmAction({ sessionId: s.sessionId, action: "skip", participantId: "c" });
+  assert.equal(s.phase, "awaiting_rolls");
+  const b = (await manager.submitRoll({ sessionId: s.sessionId, participantId: "b" })).participant;
+  assert.equal(b.success, false);
+  assert.ok(b.rolledAtSeq > a.rolledAtSeq);
+  assert.equal(s.phase, "resolved");
+  assert.equal(s.groupSummary, undefined);
+
+  const gmView = manager.projectFor(s, { isGM: true });
+  assert.equal(gmView.groupSummary, undefined);
+  assert.deepEqual(
+    gmView.participants.map((x) => [x.id, x.status, x.success, x.rolledAtSeq]),
+    [
+      ["a", "rolled", true, a.rolledAtSeq],
+      ["b", "rolled", false, b.rolledAtSeq],
+      ["c", "skipped", null, null],
+    ],
+  );
+});
+
+test("multi-PJ individual with hidden DC keeps every verdict from players", async () => {
+  const { manager } = makeManager({ a: { natural: 20, modifier: 0 }, b: { natural: 1, modifier: 0 } });
+  const s = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, dc: 15, hiddenDc: true, participants: [p("a"), p("b")] });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "a" });
+  await manager.submitRoll({ sessionId: s.sessionId, participantId: "b" });
+  const playerView = manager.projectFor(s, { isGM: false });
+  assert.equal(playerView.dc, undefined);
+  assert.equal(playerView.groupSummary, undefined);
+  for (const x of playerView.participants) {
+    assert.equal("success" in x, false);
+    assert.equal("margin" in x, false);
+    assert.equal("autoOutcome" in x, false);
+  }
 });
 
 test("individual fixed DC, natural 20/1 and take10", async () => {
@@ -754,9 +805,15 @@ test("createSession validates mode, participants and dc", () => {
 
 test("createSession enforces mode cardinality", () => {
   const { manager } = makeManager();
-  assert.throws(() => manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a"), p("b")] }), {
+  // Individual accepts 1..N participants (each one evaluated on their own), never 0.
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [] }), {
     code: "INVALID_PARTICIPANTS",
   });
+  assert.equal(manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a")] }).participants.length, 1);
+  const multi = manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [p("a"), p("b"), p("c")] });
+  assert.equal(multi.participants.length, 3);
+  assert.equal(multi.phase, "awaiting_rolls");
+  assert.equal(multi.groupSummary, undefined);
   assert.throws(
     () => manager.createSession({ mode: CHECK_MODES.HELP, participants: [p("l1", "leader"), p("l2", "leader")] }),
     { code: "INVALID_PARTICIPANTS" },
@@ -1065,4 +1122,68 @@ test("game.socket only notifies: forged bodies are never applied and the active 
     globalThis.game = saved.game;
     globalThis.CONFIG = saved.CONFIG;
   }
+});
+
+// ---------- Client freshness gate ----------
+
+const snap = (sessionId, generation, seq, extra = {}) => ({ sessionId, generation, seq, ...extra });
+const applyIfFresh = (gate, s) => {
+  if (!gate.accepts(s)) return false;
+  gate.record(s);
+  return true;
+};
+
+test("isSessionTerminal: closed, superseded or cancelled", () => {
+  assert.equal(isSessionTerminal(snap("s", 1, 1)), false);
+  assert.equal(isSessionTerminal(snap("s", 1, 1, { closed: true })), true);
+  assert.equal(isSessionTerminal(snap("s", 1, 1, { superseded: true })), true);
+  assert.equal(isSessionTerminal(snap("s", 1, 1, { cancelled: true })), true);
+  assert.equal(isSessionTerminal(snap("s", 1, 1, { phase: SESSION_PHASES.CANCELLED })), true);
+  assert.equal(isSessionTerminal(null), false);
+});
+
+test("SessionFreshnessGate: orders snapshots and accepts equal-version refetches", () => {
+  const gate = new SessionFreshnessGate();
+  assert.equal(applyIfFresh(gate, snap("a", 5, 2)), true);
+  assert.equal(applyIfFresh(gate, snap("a", 5, 2)), true, "GM refetch of the same state");
+  assert.equal(applyIfFresh(gate, snap("a", 5, 1)), false);
+  assert.equal(applyIfFresh(gate, snap("a", 5, 3)), true);
+  assert.equal(applyIfFresh(gate, snap("b", 6, 0)), true, "newer session");
+  assert.equal(applyIfFresh(gate, snap("a", 5, 9)), false, "older generation");
+});
+
+test("SessionFreshnessGate: a delayed roll response cannot resurrect a session closed to null", () => {
+  const gate = new SessionFreshnessGate();
+  applyIfFresh(gate, snap("a", 5, 2));
+  // Close refetch returns null before the in-flight requestRoll response (seq 3, pre-close) lands.
+  assert.equal(applyIfFresh(gate, null), true);
+  assert.equal(applyIfFresh(gate, snap("a", 5, 3)), false);
+  assert.equal(applyIfFresh(gate, snap("a", 5, 2)), false);
+  assert.equal(applyIfFresh(gate, snap("old", 4, 99)), false, "older sessions stay dead too");
+  assert.equal(applyIfFresh(gate, snap("b", 6, 0)), true, "a genuinely new session still opens");
+});
+
+test("SessionFreshnessGate: terminal snapshots never reopen, but later terminal updates apply", () => {
+  const gate = new SessionFreshnessGate();
+  applyIfFresh(gate, snap("a", 5, 2));
+  assert.equal(applyIfFresh(gate, snap("a", 5, 4, { cancelled: true })), true);
+  assert.equal(applyIfFresh(gate, snap("a", 5, 3)), false, "stale pre-cancel response");
+  assert.equal(applyIfFresh(gate, snap("a", 5, 5)), false, "non-terminal snapshots of an ended session are stale");
+  assert.equal(applyIfFresh(gate, snap("a", 5, 4, { cancelled: true })), true, "same-version GM refetch");
+  assert.equal(applyIfFresh(gate, snap("a", 5, 5, { cancelled: true, closed: true })), true);
+  // Superseded by a newer session, then that one closes: the first one stays dead as well.
+  applyIfFresh(gate, snap("b", 6, 0));
+  applyIfFresh(gate, null);
+  assert.equal(applyIfFresh(gate, snap("a", 5, 6, { closed: true })), false);
+  assert.equal(applyIfFresh(gate, snap("b", 6, 1)), false);
+});
+
+test("SessionFreshnessGate: memory stays bounded", () => {
+  const gate = new SessionFreshnessGate({ limit: 3 });
+  for (let i = 1; i <= 10; i++) applyIfFresh(gate, snap(`s${i}`, i, 0, { closed: true }));
+  applyIfFresh(gate, null);
+  // Pruned sessions are still rejected by the generation floor.
+  assert.equal(applyIfFresh(gate, snap("s1", 1, 0)), false);
+  assert.equal(applyIfFresh(gate, snap("s10", 10, 1)), false);
+  assert.equal(applyIfFresh(gate, snap("s11", 11, 0)), true);
 });

@@ -188,6 +188,7 @@
   <div class="fc-req-status">
     <span class="fc-count"><i class="fa-solid fa-user-check" inert></i> {{participantCount}}</span>
     {{#each issues}}<span class="fc-issue">{{localize this}}</span>{{/each}}
+    {{#if personalPopupHint}}<span class="fc-hint">{{localize "FATECAST.Requester.Targets.PersonalPopupHint"}}</span>{{/if}}
   </div>
   <button type="button" class="fc-submit" data-action="submit" {{#unless canSubmit}}disabled{{/unless}}>
     {{#if submitting}}<i class="fa-solid fa-spinner fa-spin" inert></i> {{localize "FATECAST.Requester.Submit.Sending"}}{{else}}<i class="fa-solid fa-dice-d20" inert></i> {{localize submitLabel}}{{/if}}

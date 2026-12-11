@@ -68,6 +68,7 @@
     <span class="fc-banner fc-banner--closed">{{localize "FATECAST.Chat.Status.Closed"}}</span>
     {{else}}
     <span class="fc-banner fc-banner--{{completedBannerCss}}">{{localize "FATECAST.Chat.Status.Completed"}}</span>
+    {{#if canClose}}<button type="button" class="fc-gm-only fc-btn fc-btn--ghost" data-fc-action="close" hidden><i class="fa-solid fa-xmark" inert></i> {{localize "FATECAST.Chat.Controls.Close"}}</button>{{/if}}
     {{/if}}
   </footer>
 </section>

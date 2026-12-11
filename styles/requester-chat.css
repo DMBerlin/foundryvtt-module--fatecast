@@ -706,6 +706,14 @@
 .fatecast-chat-card .fc-status--pending { color: var(--fcx-accent); }
 .fatecast-chat-card .fc-status--skipped { color: var(--fcx-muted); }
 
+/* GM-only reveal of a hidden DC, patched into the GM's local DOM. */
+.fatecast-chat-card .fc-margin {
+  font-size: 0.66rem;
+  color: var(--fcx-muted);
+  white-space: nowrap;
+}
+.fatecast-chat-card .fc-gm-reveal { outline: 1px dashed var(--fcx-line); outline-offset: 1px; }
+
 .fatecast-chat-card .fc-roll-controls {
   display: flex;
   flex-wrap: wrap;

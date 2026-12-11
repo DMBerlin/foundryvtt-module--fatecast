@@ -50,6 +50,77 @@ export function isSessionClosed(session) {
   return Boolean(session?.closed || session?.superseded);
 }
 
+/** Closed, superseded or cancelled: the session can never become actionable again. */
+export function isSessionTerminal(session) {
+  return isSessionClosed(session) || Boolean(session?.cancelled) || session?.phase === SESSION_PHASES.CANCELLED;
+}
+
+const finiteVersion = (value) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+const versionOf = (s) => ({ generation: finiteVersion(s?.generation), seq: finiteVersion(s?.seq) });
+const compareVersions = (a, b) => a.generation - b.generation || a.seq - b.seq;
+
+/**
+ * Client-side ordering of session snapshots, ordered by (generation, seq). Remembers sessions
+ * that ended (terminal snapshot seen, or dropped for `null`/a newer session) so a delayed query
+ * response can never resurrect them, even once no session is current.
+ */
+export class SessionFreshnessGate {
+  #latest = null;
+  /** sessionId -> highest terminal version seen. */
+  #terminal = new Map();
+  /** Sessions replaced by `null` or by a newer session: every later snapshot of them is stale. */
+  #retired = new Set();
+  #floorGeneration = -Infinity;
+  #limit;
+
+  constructor({ limit = 100 } = {}) {
+    this.#limit = Number.isSafeInteger(limit) && limit > 0 ? limit : 100;
+  }
+
+  /** Equal versions are accepted so a GM refetch can replace a player-safe payload of the same state. */
+  accepts(projected) {
+    if (!projected) return true;
+    const id = projected.sessionId;
+    if (this.#retired.has(id)) return false;
+    const version = versionOf(projected);
+    const terminal = this.#terminal.get(id);
+    if (terminal && (!isSessionTerminal(projected) || compareVersions(version, terminal) < 0)) return false;
+    const latest = this.#latest;
+    if (!latest) return version.generation >= this.#floorGeneration;
+    if (version.generation !== latest.generation) return version.generation > latest.generation;
+    if (id !== latest.sessionId) return false;
+    return version.seq >= latest.seq;
+  }
+
+  /** Records an applied snapshot (or `null`: no current session). */
+  record(projected) {
+    const previous = this.#latest;
+    if (previous && previous.sessionId !== projected?.sessionId) this.#retire(previous.sessionId);
+    if (!projected) {
+      this.#latest = null;
+      return;
+    }
+    const id = projected.sessionId;
+    const version = versionOf(projected);
+    this.#floorGeneration = Math.max(this.#floorGeneration, version.generation);
+    if (isSessionTerminal(projected)) {
+      const known = this.#terminal.get(id);
+      if (!known || compareVersions(version, known) > 0) {
+        this.#terminal.delete(id);
+        this.#terminal.set(id, version);
+        while (this.#terminal.size > this.#limit) this.#terminal.delete(this.#terminal.keys().next().value);
+      }
+    }
+    this.#latest = { sessionId: id, ...version };
+  }
+
+  #retire(sessionId) {
+    this.#retired.delete(sessionId);
+    this.#retired.add(sessionId);
+    while (this.#retired.size > this.#limit) this.#retired.delete(this.#retired.values().next().value);
+  }
+}
+
 /**
  * Whether the authoritative phase lets this participant roll (or be rolled/skipped for) now.
  * Help mode: helpers only while awaiting helpers, the leader only once help is locked.
@@ -164,6 +235,8 @@ function normalizeParticipant(raw, mode, index) {
     attemptId: null,
     rolledByUserId: null,
     rolledByGM: false,
+    // Session `seq` of the commit that recorded this roll (orders rolls across participants).
+    rolledAtSeq: null,
   };
 }
 
@@ -202,9 +275,6 @@ export class SessionManager {
     const ids = new Set(participants.map((p) => p.id));
     if (ids.size !== participants.length) {
       throw new SessionError("INVALID_PARTICIPANTS", "Fatecast session: participant ids must be unique");
-    }
-    if (mode === CHECK_MODES.INDIVIDUAL && participants.length !== 1) {
-      throw new SessionError("INVALID_PARTICIPANTS", "Fatecast session: individual mode requires exactly 1 participant");
     }
     if (
       mode === CHECK_MODES.HELP &&
@@ -328,6 +398,7 @@ export class SessionManager {
         attemptId: p.attemptId ?? null,
         rolledByUserId: p.rolledByUserId ?? null,
         rolledByGM: Boolean(p.rolledByGM),
+        rolledAtSeq: p.rolledAtSeq ?? null,
         helpBonus: p.helpBonus ?? null,
       };
     });
@@ -521,6 +592,7 @@ export class SessionManager {
       attemptId: attemptId ?? null,
       rolledByUserId: userId ?? null,
       rolledByGM: Boolean(isGM),
+      rolledAtSeq: session.seq + 1,
     });
 
     this.#advance(session);

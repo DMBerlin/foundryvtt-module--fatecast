@@ -1,6 +1,5 @@
 import {
   CHECK_MODES,
-  DELIVERY_MODES,
   HELP_BASE_DC,
   MODULE_ID,
   PARTICIPANT_ROLES,
@@ -9,8 +8,15 @@ import {
   THEMES,
 } from "../constants.mjs";
 import { calculateHelpBonus, extractNatural } from "../t20/rules.mjs";
-import { SESSION_EVENTS, isParticipantRollable, isSessionClosed } from "../session.mjs";
+import { SESSION_EVENTS, isParticipantRollable, isSessionTerminal } from "../session.mjs";
 import { gmAction, requestRoll } from "../socket.mjs";
+import {
+  isPersonalIndividualSession,
+  scopedProgress,
+  selectFocusedParticipant,
+  shouldOpenPopup,
+  shouldRestoreDismissedPopup,
+} from "./popup-audience.mjs";
 import { playSfx, unlockAudio } from "../audio.mjs";
 import {
   animateRoll3D,
@@ -53,6 +59,10 @@ const MINIMIZED_WIDTH = 320;
 const VISUAL_GRACE_MS = 1800;
 const SUBMIT_SAFETY_MS = 12000;
 const SEEN_VISUALS_MAX = 200;
+/** A personal Popup keeps a freshly revealed result on stage this long before moving to the next owned hero. */
+const RESULT_HOLD_MS = 3500;
+/** Upper bound a cancelled/closed personal Popup waits for its in-flight reveal before closing. */
+const SETTLE_MAX_MS = 6000;
 const VIEWPORT_MARGIN = 24;
 const STEP_DELAY_MS = 380;
 const COUNT_UP_MS = 320;
@@ -139,7 +149,7 @@ const isSkipped = (p) => p?.status === "skipped";
 const isPending = (p) =>
   Boolean(p) && !isSkipped(p) && num(p.total) === null && (PENDING_STATUSES.has(p.status) || p.status == null);
 
-function ownsParticipant(p) {
+export function ownsParticipant(p) {
   const userId = game.user?.id;
   if (!p || !userId) return false;
   if (Array.isArray(p.ownerUserIds) && p.ownerUserIds.includes(userId)) return true;
@@ -183,10 +193,6 @@ function setAltarPreview(altar, on) {
 
 function canUserRoll(p, session) {
   return isPending(p) && isParticipantRollable(session, p) && (isGM() || ownsParticipant(p));
-}
-
-function isTerminalSession(session) {
-  return isSessionClosed(session) || Boolean(session?.cancelled) || session?.phase === SESSION_PHASES.CANCELLED;
 }
 
 function localizeConfigLabel(entry) {
@@ -311,6 +317,10 @@ function freshState(sessionId = null) {
     disposed: false,
     /** A live DSN preview failed for this session: keep the native d20 instead of retrying every render. */
     dsnPreviewFailed: false,
+    /** Personal Popup: hero currently on stage, and freshly revealed results still held on display. */
+    focusId: null,
+    resultHold: new Set(),
+    holdTimers: new Map(),
   };
 }
 
@@ -334,6 +344,20 @@ function disposeState(st) {
   st.submitTimer = null;
   for (const timer of st.graceTimers.values()) clearTimeout(timer);
   st.graceTimers.clear();
+  for (const timer of st.holdTimers.values()) clearTimeout(timer);
+  st.holdTimers.clear();
+  st.resultHold.clear();
+}
+
+/** Participants a personal Popup must not leave yet: submitting, animating, unrevealed or held results. */
+function heldParticipantIds(participants, st) {
+  const held = new Set([...st.animating, ...st.resultHold]);
+  if (st.submitting) held.add(st.submitting);
+  for (const p of participants) {
+    const key = participantKey(p);
+    if (key !== null && st.revealed.get(p.id) !== key) held.add(p.id);
+  }
+  return held;
 }
 
 /* -------------------------------------------- */
@@ -420,9 +444,18 @@ function buildView(session, st) {
   const sessionSituational = num(session.situationalBonus) ?? 0;
   const take10Session = sessionRollMode === "take10";
 
+  // Multi-PJ Individual: each player gets a single-hero Popup for their own character(s).
+  const personal = !gm && isPersonalIndividualSession(session);
   let layout = "grid";
   let heroParticipant = null;
-  if (isHelpMode) {
+  if (personal) {
+    layout = "hero";
+    heroParticipant = selectFocusedParticipant(session, {
+      owns: ownsParticipant,
+      stickyId: st.focusId,
+      holdIds: heldParticipantIds(participants, st),
+    });
+  } else if (isHelpMode) {
     layout = helpPhase1 ? "help" : "hero";
     heroParticipant = helpPhase1 ? null : leader;
   } else if (mode === CHECK_MODES.INDIVIDUAL && participants.length <= 1) {
@@ -545,8 +578,8 @@ function buildView(session, st) {
   const focusRollable = focus ? canUserRoll(focus, session) : false;
   const focusActionable = Boolean(focus) && isParticipantRollable(session, focus);
 
-  const done = participants.filter((p) => isSkipped(p) || num(p.total) !== null).length;
-  const progressText = F("FATECAST.Popup.Progress", { done, total: participants.length });
+  const { done, total: progressTotal } = scopedProgress(session, { isGM: gm, owns: ownsParticipant });
+  const progressText = F("FATECAST.Popup.Progress", { done, total: progressTotal });
 
   let groupSummary = null;
   if (!secret && session.groupSummary && !isHelpMode) {
@@ -601,7 +634,7 @@ function buildView(session, st) {
   let waitingText;
   if (focus && focusRollable && !gm) waitingText = F("FATECAST.Popup.YourTurn", { name: focus.name ?? "" });
   else if (focus) waitingText = F("FATECAST.Popup.Waiting", { name: focus.name ?? "" });
-  else waitingText = L(done >= participants.length && participants.length ? "FATECAST.Popup.Complete" : "FATECAST.Popup.Spectating");
+  else waitingText = L(done >= progressTotal && progressTotal ? "FATECAST.Popup.Complete" : "FATECAST.Popup.Spectating");
   const controls = { waitingText, yourTurn: Boolean(focus && focusRollable && !gm) };
 
   const gmbar = {
@@ -616,6 +649,7 @@ function buildView(session, st) {
 
   return {
     layout,
+    personal,
     heroId: heroParticipant?.id ?? null,
     focusId: focus?.id ?? null,
     helpTotal,
@@ -843,6 +877,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       view = buildView(this.session, st);
     }
     this.#view = view;
+    st.focusId = view.personal ? view.heroId : null;
 
     if (!this.#everRendered) {
       this.#everRendered = true;
@@ -992,6 +1027,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
         if (currentKey === null) return;
         st.revealed.set(p.id, currentKey);
         st.landing.add(p.id);
+        this.#holdResult(st, p.id);
         this.#refresh().catch((err) => console.error(`${MODULE_ID} | popup refresh failed`, err));
       }, VISUAL_GRACE_MS);
       st.graceTimers.set(p.id, timer);
@@ -1114,13 +1150,44 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       if (matchesVisual(current, data)) {
         st.revealed.set(pid, participantKey(current));
         st.landing.add(pid);
+        this.#holdResult(st, pid);
       }
       // A newer authoritative result landed mid-animation: give it its own reveal.
       else this.#scheduleReveals([current], false);
     } else if (data.total !== null) {
       st.revealed.set(pid, data.key);
       st.landing.add(pid);
+      this.#holdResult(st, pid);
     }
+  }
+
+  /**
+   * Personal Popup: keeps a just-revealed hero result on stage for a moment, so the player reads
+   * their verdict before the Popup moves on to their next pending character.
+   */
+  #holdResult(st, pid) {
+    if (this.fcState !== st || st.disposed || !this.#view?.personal || this.#view.heroId !== pid) return;
+    clearTimeout(st.holdTimers.get(pid));
+    st.resultHold.add(pid);
+    st.holdTimers.set(
+      pid,
+      setTimeout(() => {
+        st.holdTimers.delete(pid);
+        st.resultHold.delete(pid);
+        if (this.fcState !== st || st.disposed || this.#closed) return;
+        this.#refresh().catch((err) => console.error(`${MODULE_ID} | popup refresh failed`, err));
+      }, RESULT_HOLD_MS),
+    );
+  }
+
+  /** Resolves once no visual is in flight (or after `maxMs`), so a closing Popup can finish its reveal. */
+  async whenVisualsSettled(maxMs = SETTLE_MAX_MS) {
+    const deadline = Date.now() + maxMs;
+    const busy = () => {
+      const st = this.fcState;
+      return !this.#closed && !st.disposed && (Boolean(st.heroLock) || st.animating.size > 0);
+    };
+    while (busy() && Date.now() < deadline) await delay(100);
   }
 
   /**
@@ -1257,6 +1324,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       !st.minimized &&
       !st.dsnPreviewFailed &&
       !hero.revealed &&
+      // A skipped (or otherwise settled) hero must not keep an idle die over its result.
+      Boolean(hero.pending || hero.rolling) &&
       !hero.result?.take10 &&
       this.session?.rollMode !== "take10" &&
       !prefersReducedMotion() &&
@@ -1510,19 +1579,27 @@ export function syncPopupSession(projectedSession, eventType = null) {
     if (!projected?.sessionId) return;
     if (popup?.isClosed) popup = null;
     // Closed / superseded / cancelled sessions (or a terminal event) end this session's popup.
-    if (isTerminalSession(projected) || TERMINAL_EVENTS.has(eventType)) return closeInternal(projected.sessionId);
-    // Another delivery mode (e.g. Chat) replaces whatever popup is still mounted.
-    if (projected.delivery !== DELIVERY_MODES.POPUP) return closeInternal();
+    if (isSessionTerminal(projected) || TERMINAL_EVENTS.has(eventType)) {
+      // A personal Popup lets the player's own in-flight reveal land before it goes away.
+      if (popup?.sessionId === projected.sessionId && isPersonalIndividualSession(projected) && !projected.superseded) {
+        await popup.whenVisualsSettled();
+      }
+      return closeInternal(projected.sessionId);
+    }
+    // Another delivery mode (e.g. Chat), or an audience that follows this session in Chat
+    // (GM and spectators of a multi-PJ Individual check), replaces whatever popup is mounted.
+    if (!shouldOpenPopup(projected, { isGM: isGM(), owns: ownsParticipant })) return closeInternal();
     // A newer session supersedes the mounted popup: close it instead of reusing its window.
     if (popup && popup.sessionId && popup.sessionId !== projected.sessionId) await closeInternal();
 
     let minimized = false;
     if (!popup || popup.sessionId !== projected.sessionId) {
       if (dismissedSessionId === projected.sessionId) {
-        const ownsPending = (projected.participants ?? []).some(
-          (p) => isPending(p) && isParticipantRollable(projected, p) && ownsParticipant(p),
-        );
-        if (!ownsPending) return;
+        const restore = shouldRestoreDismissedPopup(projected, {
+          owns: ownsParticipant,
+          isRollable: (p) => isPending(p) && isParticipantRollable(projected, p),
+        });
+        if (!restore) return;
         minimized = true;
       }
     }

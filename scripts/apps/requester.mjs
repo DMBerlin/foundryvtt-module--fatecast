@@ -584,6 +584,9 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     const issues = this.#validation();
     context.participantCount = this.#participants().length;
     context.issues = issues;
+    // Multi-PJ Individual Popup: each targeted player gets their own Popup; the Chat tracks everyone.
+    context.personalPopupHint =
+      s.mode === CHECK_MODES.INDIVIDUAL && s.delivery === DELIVERY_MODES.POPUP && context.participantCount > 1;
     context.canSubmit = !issues.length && !s.submitting;
     context.submitting = s.submitting;
     context.submitLabel = s.delivery === DELIVERY_MODES.CHAT

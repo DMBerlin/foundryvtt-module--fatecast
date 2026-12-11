@@ -111,6 +111,7 @@
         "Leader": "Líder",
         "Helper": "Ajudante",
         "HelpHint": "Escolha 1 Líder (coroa) e ao menos 1 Ajudante (mãos).",
+        "PersonalPopupHint": "Cada jogador recebe seu próprio Popup cinematográfico; acompanhe todos os resultados no Chat.",
         "NoCanvasSelection": "Nenhum token selecionado no canvas.",
         "NoConnectedPCs": "Nenhum PJ de jogador conectado.",
         "Vanished": "Alguns alvos selecionados não estão mais na cena: {names}. Revise a seleção e envie novamente."
@@ -145,7 +146,8 @@
         "Value": "CD {dc}",
         "Open": "Teste Aberto",
         "Hidden": "CD ??",
-        "HiddenGMHint": "CD e veredito ocultos dos jogadores."
+        "HiddenGMHint": "CD e veredito ocultos dos jogadores.",
+        "HiddenValue": "CD {dc} (oculta)"
       },
       "Status": {
         "Pending": "Aguardando",
@@ -161,11 +163,13 @@
         "Helper": "Ajudante"
       },
       "Natural": "Natural",
+      "Margin": "Margem {margin}",
       "Controls": {
         "Roll": "Rolar",
         "RollFor": "Rolar pelo PJ",
         "Skip": "Pular",
-        "Cancel": "Cancelar teste"
+        "Cancel": "Cancelar teste",
+        "Close": "Encerrar teste"
       },
       "Group": {
         "Individual": "Individual",

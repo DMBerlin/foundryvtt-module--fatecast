@@ -1,4 +1,5 @@
-import { gmAction, requestRoll } from "./socket.mjs";
+import { getLatestSession, getSessionManager, gmAction, requestRoll } from "./socket.mjs";
+import { gmHiddenDcOverlay, verdictFor } from "./chat-verdicts.mjs";
 import {
   CHECK_MODES,
   DELIVERY_MODES,
@@ -44,6 +45,7 @@ const ROLE_LABELS = Object.freeze({
 /** Authoritative lifecycle phases (never verdicts) may be persisted publicly; anything else is dropped. */
 const PUBLIC_PHASES = new Set(Object.values(SESSION_PHASES));
 const CANCEL_LOCK = "__cancel__";
+const CLOSE_LOCK = "__close__";
 
 /** sessionId -> ChatMessage id */
 const messageIndex = new Map();
@@ -117,22 +119,6 @@ function sessionState(session, participants) {
   if (session.superseded) return "superseded";
   if (session.closed) return "closed";
   return "active";
-}
-
-function verdictFor(p, hiddenDc) {
-  if (p.state !== "rolled") return null;
-  if (hiddenDc) return { label: "FATECAST.Verdict.Recorded", css: "recorded" };
-  if (p.success === true) {
-    return p.isNat20 && p.autoOutcome
-      ? { label: "FATECAST.Verdict.CriticalSuccess", css: "crit-success" }
-      : { label: "FATECAST.Verdict.Success", css: "success" };
-  }
-  if (p.success === false) {
-    return p.isNat1 && p.autoOutcome
-      ? { label: "FATECAST.Verdict.CriticalFailure", css: "crit-failure" }
-      : { label: "FATECAST.Verdict.Failure", css: "failure" };
-  }
-  return null;
 }
 
 /**
@@ -254,6 +240,8 @@ function buildCardContext(view) {
     isCompleted: state === "completed",
     isSuperseded: state === "superseded",
     isClosed: state === "closed",
+    // Lets the GM close players' personal Popups from the Chat once everyone has rolled.
+    canClose: state === "completed" && !view.closed && !view.superseded,
     // A hidden DC never gets a success-colored banner, even after completion.
     completedBannerCss: hiddenDc ? "neutral" : "completed",
   };
@@ -414,11 +402,12 @@ function applyCardState(card, sessionId) {
       if (el.matches("[data-fc-action]")) el.classList.toggle("is-busy", locked);
     }
   }
-  const cancel = card.querySelector("[data-fc-action='cancel']");
-  if (cancel) {
-    const locked = inFlight.has(lockKey(sessionId, CANCEL_LOCK));
-    cancel.disabled = locked;
-    cancel.classList.toggle("is-busy", locked);
+  for (const [action, lock] of [["cancel", CANCEL_LOCK], ["close", CLOSE_LOCK]]) {
+    const button = card.querySelector(`[data-fc-action='${action}']`);
+    if (!button) continue;
+    const locked = inFlight.has(lockKey(sessionId, lock));
+    button.disabled = locked || !isGM;
+    button.classList.toggle("is-busy", locked);
   }
 }
 
@@ -531,6 +520,66 @@ function onCardClick(event) {
         warnIfRejected(await gmAction({ sessionId, action: "cancel", participantId: null }));
       });
     }
+    case "close": {
+      if (!game.user?.isGM) return;
+      return runLocked(sessionId, lockKey(sessionId, CLOSE_LOCK), async () =>
+        warnIfRejected(await gmAction({ sessionId, action: "close", participantId: null })),
+      );
+    }
+  }
+}
+
+/**
+ * GM view of the session: the active GM's authoritative state, else (another GM) the latest GM
+ * projection received over the authenticated query channel.
+ */
+function gmSessionView(sessionId) {
+  const manager = getSessionManager();
+  const authoritative = manager.getSession(sessionId);
+  if (authoritative) return manager.projectFor(authoritative, { isGM: true });
+  const latest = getLatestSession();
+  return latest?.sessionId === sessionId ? latest : null;
+}
+
+/**
+ * Hidden DC: the public card stays fully redacted, so a GM following the check in Chat gets the
+ * real DC, verdicts and margins patched into their own rendered DOM only (never into the message).
+ */
+function revealHiddenDcForGM(card, sessionId) {
+  if (!game.user?.isGM || card.dataset.hiddenDc !== "true") return;
+  const overlay = gmHiddenDcOverlay(gmSessionView(sessionId));
+  if (!overlay) return;
+  const badge = card.querySelector(".fc-badge--dc");
+  if (badge && overlay.dc !== null) {
+    badge.textContent = game.i18n.format("FATECAST.Chat.DC.HiddenValue", { dc: overlay.dc });
+    badge.classList.add("fc-gm-reveal");
+  }
+  for (const entry of overlay.participants) {
+    const row = [...card.querySelectorAll("[data-participant-id]")].find((el) => el.dataset.participantId === entry.id);
+    const result = row?.querySelector(".fc-row-result");
+    const total = result?.querySelector(".fc-total");
+    // Only rows the rendered card already shows as rolled; a newer render will catch up.
+    if (!total) continue;
+    total.classList.toggle("is-nat20", entry.isNat20);
+    total.classList.toggle("is-nat1", entry.isNat1);
+    result.querySelector(".fc-margin")?.remove();
+    let verdict = result.querySelector(".fc-verdict");
+    if (entry.verdict) {
+      if (!verdict) {
+        verdict = document.createElement("span");
+        result.appendChild(verdict);
+      }
+      verdict.className = `fc-verdict fc-verdict--${entry.verdict.css} fc-gm-reveal`;
+      verdict.textContent = game.i18n.localize(entry.verdict.label);
+    } else {
+      verdict?.remove();
+    }
+    if (entry.margin !== null) {
+      const margin = document.createElement("span");
+      margin.className = "fc-margin fc-gm-reveal";
+      margin.textContent = game.i18n.format("FATECAST.Chat.Margin", { margin: signed(entry.margin) });
+      result.appendChild(margin);
+    }
   }
 }
 
@@ -566,6 +615,7 @@ function onRenderChatMessageHTML(message, html) {
   card.classList.toggle("fatecast-theme-native", native);
 
   adaptCardForViewer(card, sessionId);
+  revealHiddenDcForGM(card, sessionId);
   if (card.dataset.fcBound !== "true") {
     card.dataset.fcBound = "true";
     card.addEventListener("click", onCardClick);
