@@ -16,6 +16,16 @@ import {
   evaluateGroupCheck,
   projectSessionForAudience,
 } from "./t20/rules.mjs";
+import {
+  OPPOSED_WINNERS,
+  evaluateOpposedRound,
+  getOpposedSides,
+  isOpposedSideRole,
+  isTiebreakerRound,
+  resetParticipantForOpposedRound,
+  resolveManualOpposedTie,
+  validateOpposedParticipants,
+} from "./opposed.mjs";
 
 export { PARTICIPANT_ROLES, PARTICIPANT_STATUS, SESSION_PHASES };
 
@@ -23,6 +33,8 @@ export const GM_ACTIONS = Object.freeze({
   SKIP: "skip",
   ROLL_FOR: "rollFor",
   ADVANCE_HELP: "advanceHelp",
+  NEXT_OPPOSED_ROUND: "nextOpposedRound",
+  RESOLVE_OPPOSED_TIE: "resolveOpposedTie",
   CANCEL: "cancel",
   CLOSE: "close",
 });
@@ -33,6 +45,8 @@ export const SESSION_EVENTS = Object.freeze({
   SKIP: "skip",
   ROLL_FOR: "rollFor",
   ADVANCE_HELP: "advanceHelp",
+  NEXT_OPPOSED_ROUND: "nextOpposedRound",
+  RESOLVE_OPPOSED_TIE: "resolveOpposedTie",
   CANCEL: "cancel",
   CLOSE: "close",
   SUPERSEDED: "superseded",
@@ -162,8 +176,13 @@ export function normalizeSessionRollMode(value) {
   return key && VALID_ROLL_MODES.has(key) ? key : SESSION_ROLL_MODES.NORMAL;
 }
 
-/** Modes implemented end to end; Opposed and Extended stay hidden until they ship. */
-export const SUPPORTED_MODES = Object.freeze([CHECK_MODES.INDIVIDUAL, CHECK_MODES.GROUP, CHECK_MODES.HELP]);
+/** Modes implemented end to end; Extended stays hidden until it ships. */
+export const SUPPORTED_MODES = Object.freeze([
+  CHECK_MODES.INDIVIDUAL,
+  CHECK_MODES.GROUP,
+  CHECK_MODES.HELP,
+  CHECK_MODES.OPPOSED,
+]);
 
 /** Terminal sessions kept in memory; active sessions are never pruned. */
 export const TERMINAL_SESSION_LIMIT = 25;
@@ -194,6 +213,16 @@ function finiteOr(value, fallback) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+// A participant with its own check keys never inherits session keys (opposed sides are independent).
+function checkKeysFor(participant, session) {
+  const source = participant.skillKey || participant.attributeKey || participant.oficioKey ? participant : session;
+  return {
+    skillKey: source.skillKey ?? null,
+    attributeKey: source.attributeKey ?? null,
+    oficioKey: source.oficioKey ?? null,
+  };
+}
+
 function nonEmptyStringOr(value, fallback = null) {
   return typeof value === "string" && value ? value : fallback;
 }
@@ -214,6 +243,12 @@ function normalizeParticipant(raw, mode, index) {
   }
   if (mode === CHECK_MODES.HELP && role === PARTICIPANT_ROLES.PARTICIPANT) {
     throw new SessionError("INVALID_PARTICIPANT", 'Fatecast session: help mode requires "leader" or "helper" roles');
+  }
+  if (mode === CHECK_MODES.OPPOSED && !isOpposedSideRole(raw.role)) {
+    throw new SessionError("INVALID_PARTICIPANT", 'Fatecast session: opposed mode requires "sideA" or "sideB" roles');
+  }
+  if (mode !== CHECK_MODES.OPPOSED && isOpposedSideRole(role)) {
+    throw new SessionError("INVALID_PARTICIPANT", `Fatecast session: role "${role}" is only valid in opposed mode`);
   }
   return {
     id,
@@ -308,8 +343,14 @@ export class SessionManager {
     ) {
       throw new SessionError("INVALID_PARTICIPANTS", "Fatecast session: help mode requires exactly 1 leader");
     }
+    const isOpposed = mode === CHECK_MODES.OPPOSED;
+    if (isOpposed) {
+      const validation = validateOpposedParticipants(participants);
+      if (!validation.valid) throw new SessionError("INVALID_PARTICIPANTS", validation.message);
+    }
 
-    const dc = config.dc ?? null;
+    // Opposed checks compare both totals: any caller-supplied DC is ignored.
+    const dc = isOpposed ? null : (config.dc ?? null);
     if (dc !== null && (typeof dc !== "number" || !Number.isFinite(dc))) {
       throw new SessionError("INVALID_DC", `Fatecast session: dc must be null or a finite number (received ${dc})`);
     }
@@ -331,7 +372,8 @@ export class SessionManager {
       attributeKey: config.attributeKey ?? null,
       oficioKey: config.oficioKey ?? null,
       dc,
-      hiddenDc: Boolean(config.hiddenDc),
+      // Opposed checks never have a DC, so there is nothing to hide.
+      hiddenDc: isOpposed ? false : Boolean(config.hiddenDc),
       // Roll-time parameters are GM-defined here and enforced on every roll.
       situationalBonus: normalizeSessionSituationalBonus(config.situationalBonus),
       rollMode: normalizeSessionRollMode(config.rollMode ?? (config.take10 === true ? SESSION_ROLL_MODES.TAKE10 : null)),
@@ -342,6 +384,9 @@ export class SessionManager {
       superseded: false,
       helpBonusTotal: 0,
       helpFrozen: false,
+      opposedRound: isOpposed ? 1 : null,
+      opposedOutcome: null,
+      opposedHistory: isOpposed ? [] : null,
       participants,
     };
 
@@ -384,7 +429,7 @@ export class SessionManager {
     return this.#enqueue(sessionId, async () => {
       switch (action) {
         case GM_ACTIONS.SKIP:
-          return this.#skip(sessionId, participantId);
+          return this.#skip(sessionId, participantId, options);
         case GM_ACTIONS.ROLL_FOR:
           return this.#performRoll(
             { sessionId, participantId, attemptId: options?.attemptId ?? null, userId, isGM: true, options, authorize },
@@ -392,6 +437,10 @@ export class SessionManager {
           );
         case GM_ACTIONS.ADVANCE_HELP:
           return this.#advanceHelp(sessionId);
+        case GM_ACTIONS.NEXT_OPPOSED_ROUND:
+          return this.#nextOpposedRound(sessionId, options);
+        case GM_ACTIONS.RESOLVE_OPPOSED_TIE:
+          return this.#resolveOpposedTie(sessionId, options?.winner, options);
         case GM_ACTIONS.CANCEL:
           return this.#cancel(sessionId);
         case GM_ACTIONS.CLOSE:
@@ -429,6 +478,9 @@ export class SessionManager {
         helpBonus: p.helpBonus ?? null,
         trainedOnlyBlocked: Boolean(p.trainedOnlyBlocked),
         checkError: p.checkError ?? null,
+        skillKey: p.skillKey ?? null,
+        attributeKey: p.attributeKey ?? null,
+        oficioKey: p.oficioKey ?? null,
       };
     });
 
@@ -444,7 +496,15 @@ export class SessionManager {
       closed: Boolean(session.closed),
       cancelled: Boolean(session.cancelled),
       superseded: Boolean(session.superseded),
+      // Opposed checks have no DC, so their outcome is public for every audience.
+      opposedRound: session.opposedRound ?? null,
+      opposedOutcome: deepClone(session.opposedOutcome ?? null),
+      opposedHistory: deepClone(session.opposedHistory ?? null),
     });
+    // Tiebreaker rounds are fresh rolls: advertise the effective roll mode, never take 10.
+    if (isTiebreakerRound(session) && session.rollMode === SESSION_ROLL_MODES.TAKE10) {
+      projected.rollMode = SESSION_ROLL_MODES.NORMAL;
+    }
     if (projected.groupSummary) projected.groupSummary = deepClone(projected.groupSummary);
     return projected;
   }
@@ -509,6 +569,19 @@ export class SessionManager {
     }
   }
 
+  #requireNotAwaitingTiebreaker(session) {
+    if (session.phase === SESSION_PHASES.AWAITING_TIEBREAKER) {
+      throw new SessionError("WRONG_PHASE", "Fatecast session: opposed tie awaits the GM (next round or manual resolution)");
+    }
+  }
+
+  #requireOpposedTiebreaker(session, action) {
+    this.#requireOpen(session);
+    if (session.mode !== CHECK_MODES.OPPOSED || session.phase !== SESSION_PHASES.AWAITING_TIEBREAKER) {
+      throw new SessionError("WRONG_PHASE", `Fatecast session: ${action} requires an opposed session awaiting a tiebreaker`);
+    }
+  }
+
   #requirePendingParticipant(session, participantId) {
     const participant = session.participants.find((p) => p.id === participantId);
     if (!participant) {
@@ -539,6 +612,19 @@ export class SessionManager {
     byParticipant.get(participantId).add(attemptId);
   }
 
+  // Optional stale-intent guard: an action aimed at an earlier opposed round is rejected.
+  #requireExpectedOpposedRound(session, options) {
+    if (session.mode !== CHECK_MODES.OPPOSED) return;
+    const expected = options?.opposedRound;
+    if (expected === undefined || expected === null) return;
+    if (expected !== session.opposedRound) {
+      throw new SessionError(
+        "WRONG_PHASE",
+        `Fatecast session: intent targets opposed round ${expected}, current round is ${session.opposedRound}`,
+      );
+    }
+  }
+
   async #performRoll({ sessionId, participantId, attemptId, userId, isGM, options, authorize }, eventType) {
     if (attemptId !== null && attemptId !== undefined && (typeof attemptId !== "string" || !attemptId)) {
       throw new SessionError("INVALID_ATTEMPT", "Fatecast session: attemptId must be a non-empty string");
@@ -551,6 +637,8 @@ export class SessionManager {
     }
 
     this.#requireActive(session);
+    this.#requireNotAwaitingTiebreaker(session);
+    this.#requireExpectedOpposedRound(session, options);
     const participant = this.#requirePendingParticipant(session, participantId);
     const isHelp = session.mode === CHECK_MODES.HELP;
     const isHelper = participant.role === PARTICIPANT_ROLES.HELPER;
@@ -569,15 +657,17 @@ export class SessionManager {
 
     const helpBonusApplied =
       isHelp && participant.role === PARTICIPANT_ROLES.LEADER ? session.helpBonusTotal : 0;
+    // T20 JDA: an opposed tiebreaker is a fresh roll, so taking 10 is not allowed.
+    const tiebreaker = isTiebreakerRound(session);
+    const effectiveRollMode =
+      tiebreaker && session.rollMode === SESSION_ROLL_MODES.TAKE10 ? SESSION_ROLL_MODES.NORMAL : session.rollMode;
     // Every roll parameter is defined by the GM on the session; caller-supplied
     // situationalBonus / rollMode / take10 are ignored on purpose.
     const evalOptions = {
-      skillKey: participant.skillKey ?? session.skillKey,
-      attributeKey: participant.attributeKey ?? session.attributeKey,
-      oficioKey: participant.oficioKey ?? session.oficioKey,
+      ...checkKeysFor(participant, session),
       situationalBonus: session.situationalBonus,
-      rollMode: EVALUATOR_ROLL_MODES[session.rollMode],
-      take10: session.rollMode === SESSION_ROLL_MODES.TAKE10,
+      rollMode: EVALUATOR_ROLL_MODES[effectiveRollMode],
+      take10: effectiveRollMode === SESSION_ROLL_MODES.TAKE10,
       allowUntrainedOverride: Boolean(
         session.allowUntrainedOverride || (isGM && options?.allowUntrainedOverride),
       ),
@@ -591,6 +681,8 @@ export class SessionManager {
     });
     // Supersede is synchronous and not queued, so re-check after the evaluator yields.
     this.#requireActive(session);
+    this.#requireNotAwaitingTiebreaker(session);
+    this.#requireExpectedOpposedRound(session, options);
     this.#requirePendingParticipant(session, participantId);
 
     const total = Number(result?.total);
@@ -599,6 +691,9 @@ export class SessionManager {
     }
     const natural = result.natural ?? null;
     const take10 = Boolean(result.take10);
+    if (tiebreaker && (take10 || result.rollMode === SESSION_ROLL_MODES.TAKE10)) {
+      throw new SessionError("INVALID_TAKE10", "Fatecast session: take 10 is not allowed in opposed tiebreaker rounds");
+    }
     const nat20Rule = this.#getNat20Rule();
 
     let outcome;
@@ -628,11 +723,11 @@ export class SessionManager {
       success: outcome.success,
       margin: outcome.margin,
       autoOutcome: outcome.autoOutcome,
-      baseModifier: finiteOr(result.baseModifier, null),
+      baseModifier: finiteOr(result.baseModifier, participant.baseModifier),
       situationalBonus: finiteOr(result.situationalBonus, session.situationalBonus),
       helpBonusApplied: finiteOr(result.helpBonusApplied, helpBonusApplied),
       take10,
-      rollMode: take10 ? SESSION_ROLL_MODES.TAKE10 : session.rollMode,
+      rollMode: take10 ? SESSION_ROLL_MODES.TAKE10 : effectiveRollMode,
       formula: result.formula ?? null,
       rollJSON: result.rollJSON ?? null,
       attemptId: attemptId ?? null,
@@ -647,9 +742,11 @@ export class SessionManager {
     return { ok: true, idempotent: false, session, participant };
   }
 
-  async #skip(sessionId, participantId) {
+  async #skip(sessionId, participantId, options = {}) {
     const session = this.#requireSession(sessionId);
     this.#requireActive(session);
+    this.#requireNotAwaitingTiebreaker(session);
+    this.#requireExpectedOpposedRound(session, options);
     const participant = this.#requirePendingParticipant(session, participantId);
     participant.status = PARTICIPANT_STATUS.SKIPPED;
     this.#advance(session);
@@ -668,6 +765,34 @@ export class SessionManager {
     }
     this.#advance(session);
     this.#commit(session, SESSION_EVENTS.ADVANCE_HELP);
+    return { ok: true, session };
+  }
+
+  // Technical tie: invalidates both rolls and opens a fresh round. Attempt ids are kept so a
+  // delayed retry from an earlier round stays an idempotent no-op.
+  async #nextOpposedRound(sessionId, options = {}) {
+    const session = this.#requireSession(sessionId);
+    this.#requireOpposedTiebreaker(session, "nextOpposedRound");
+    this.#requireExpectedOpposedRound(session, options);
+    session.opposedRound = (session.opposedRound ?? 1) + 1;
+    for (const p of session.participants) resetParticipantForOpposedRound(p);
+    session.opposedOutcome = null;
+    session.phase = SESSION_PHASES.AWAITING_ROLLS;
+    this.#commit(session, SESSION_EVENTS.NEXT_OPPOSED_ROUND);
+    return { ok: true, session };
+  }
+
+  async #resolveOpposedTie(sessionId, winner, options = {}) {
+    const session = this.#requireSession(sessionId);
+    this.#requireOpposedTiebreaker(session, "resolveOpposedTie");
+    this.#requireExpectedOpposedRound(session, options);
+    if (!OPPOSED_WINNERS.includes(winner)) {
+      throw new SessionError("INVALID_ACTION", `Fatecast session: invalid opposed winner "${winner}"`);
+    }
+    const { sideA, sideB } = getOpposedSides(session.participants);
+    session.opposedOutcome = resolveManualOpposedTie({ winner, sideA, sideB, round: session.opposedRound });
+    session.phase = SESSION_PHASES.RESOLVED;
+    this.#commit(session, SESSION_EVENTS.RESOLVE_OPPOSED_TIE);
     return { ok: true, session };
   }
 
@@ -729,6 +854,18 @@ export class SessionManager {
       ) {
         session.phase = SESSION_PHASES.RESOLVED;
       }
+      return;
+    }
+    if (session.mode === CHECK_MODES.OPPOSED) {
+      if (session.participants.some(isPending)) return;
+      const { sideA, sideB } = getOpposedSides(session.participants);
+      const outcome = evaluateOpposedRound(sideA, sideB, session.opposedRound);
+      session.opposedHistory = [...(session.opposedHistory ?? []), outcome];
+      session.opposedOutcome = structuredClone(outcome);
+      session.phase =
+        outcome.winner === "tie" && outcome.reason === "reroll_required"
+          ? SESSION_PHASES.AWAITING_TIEBREAKER
+          : SESSION_PHASES.RESOLVED;
       return;
     }
     if (session.mode === CHECK_MODES.GROUP) session.groupSummary = this.#computeGroupSummary(session);

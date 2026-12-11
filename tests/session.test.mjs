@@ -819,7 +819,7 @@ test("cancel blocks further rolls and close clears the active session", async ()
 
 test("createSession validates mode, participants and dc", () => {
   const { manager } = makeManager();
-  assert.throws(() => manager.createSession({ mode: CHECK_MODES.OPPOSED, participants: [p("a")] }), {
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.EXTENDED, participants: [p("a")] }), {
     code: "INVALID_MODE",
   });
   assert.throws(() => manager.createSession({ mode: CHECK_MODES.INDIVIDUAL, participants: [] }), {
@@ -1223,13 +1223,16 @@ test("SessionFreshnessGate: memory stays bounded", () => {
 
 // ---------- Adversarial hardening ----------
 
-test("SUPPORTED_MODES only offers implemented modes; Opposed and Extended are rejected", () => {
-  assert.deepEqual([...SUPPORTED_MODES], [CHECK_MODES.INDIVIDUAL, CHECK_MODES.GROUP, CHECK_MODES.HELP]);
+test("SUPPORTED_MODES only offers implemented modes; Extended is rejected", () => {
+  assert.deepEqual(
+    [...SUPPORTED_MODES],
+    [CHECK_MODES.INDIVIDUAL, CHECK_MODES.GROUP, CHECK_MODES.HELP, CHECK_MODES.OPPOSED],
+  );
   assert.ok(Object.isFrozen(SUPPORTED_MODES));
   const { manager } = makeManager();
-  for (const mode of [CHECK_MODES.OPPOSED, CHECK_MODES.EXTENDED]) {
-    assert.throws(() => manager.createSession({ mode, participants: [p("a")] }), { code: "INVALID_MODE" });
-  }
+  assert.throws(() => manager.createSession({ mode: CHECK_MODES.EXTENDED, participants: [p("a")] }), {
+    code: "INVALID_MODE",
+  });
 });
 
 test("terminal sessions are pruned to the last TERMINAL_SESSION_LIMIT, never the active one", async () => {

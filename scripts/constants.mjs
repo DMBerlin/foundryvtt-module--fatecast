@@ -43,6 +43,7 @@ export const GROUP_CRITERIA = Object.freeze({
 export const SESSION_PHASES = Object.freeze({
   AWAITING_HELPERS: "awaiting_helpers",
   AWAITING_ROLLS: "awaiting_rolls",
+  AWAITING_TIEBREAKER: "awaiting_tiebreaker",
   RESOLVED: "resolved",
   CANCELLED: "cancelled",
 });
@@ -51,6 +52,8 @@ export const PARTICIPANT_ROLES = Object.freeze({
   LEADER: "leader",
   HELPER: "helper",
   PARTICIPANT: "participant",
+  SIDE_A: "sideA",
+  SIDE_B: "sideB",
 });
 
 export const PARTICIPANT_STATUS = Object.freeze({
