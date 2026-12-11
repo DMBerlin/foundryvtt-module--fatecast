@@ -15,8 +15,25 @@ import { openRequester } from "./apps/requester.mjs";
 import { initChatHooks, publishSessionCard, updateSessionCard } from "./chat.mjs";
 import { closePopup, playRollVisual, syncPopupSession } from "./apps/roll-popup.mjs";
 import { animateRoll3D, isDsnAvailable } from "./dice/dsn-bridge.mjs";
+import { SESSION_EVENTS, isSessionClosed } from "./session.mjs";
 
 const seenVisualAttempts = new Set();
+
+function isActiveGMUser() {
+  const activeGM = game.users?.activeGM;
+  return Boolean(game.user?.isGM && activeGM && activeGM.id === game.user.id);
+}
+
+// Chat cards are written only from the active GM's own authoritative SessionManager state,
+// never from whatever payload reached this listener.
+function publishChatCard(sessionId, eventType) {
+  const manager = getSessionManager();
+  const authoritative = manager.getSession(sessionId);
+  if (!authoritative || authoritative.delivery !== DELIVERY_MODES.CHAT) return;
+  const gmView = manager.projectFor(authoritative, { isGM: true });
+  const write = eventType === SESSION_EVENTS.CREATED ? publishSessionCard : updateSessionCard;
+  write(gmView).catch((err) => console.error(`${MODULE_ID} | chat card write failed`, err));
+}
 
 async function handleSessionUpdate(session, eventType) {
   if (!session) {
@@ -24,23 +41,11 @@ async function handleSessionUpdate(session, eventType) {
     return;
   }
 
-  // GM publishes / updates the operational Chat card (chat mode) or summary.
-  if (game.user === game.users?.activeGM) {
-    if (eventType === "session_created" && session.delivery === DELIVERY_MODES.CHAT) {
-      publishSessionCard(session).catch((err) => console.error(`${MODULE_ID} | publishSessionCard failed`, err));
-    } else if (session.delivery === DELIVERY_MODES.CHAT) {
-      updateSessionCard(session).catch((err) => console.error(`${MODULE_ID} | updateSessionCard failed`, err));
-    }
-  }
+  if (isActiveGMUser()) publishChatCard(session.sessionId, eventType);
 
-  // Popup mode synchronization & visual roll playback.
-  if (session.delivery === DELIVERY_MODES.POPUP) {
-    if (eventType === "session_closed") {
-      closePopup();
-    } else {
-      await syncPopupSession(session);
-    }
-  }
+  // The popup reconciles its own lifetime (closed / superseded / other delivery / newer session).
+  await syncPopupSession(session, eventType);
+  if (isSessionClosed(session)) return;
 
   // Trigger visual roll animation once per newly rolled attemptId.
   for (const p of session.participants ?? []) {
@@ -51,7 +56,7 @@ async function handleSessionUpdate(session, eventType) {
       participantId: p.id,
       attemptId: p.attemptId,
       rollJSON: p.rollJSON ?? p.rollJson ?? null,
-      rollerUserId: p.rollerUserId ?? null,
+      rollerUserId: p.rolledByUserId ?? p.rollerUserId ?? null,
       take10: Boolean(p.take10 || p.rollMode === "take10"),
       participant: p,
       session,

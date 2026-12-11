@@ -39,6 +39,26 @@ export const GROUP_CRITERIA = Object.freeze({
   ALL: "all",
 });
 
+// Authoritative session lifecycle shared by the GM state machine, the popup and the chat card.
+export const SESSION_PHASES = Object.freeze({
+  AWAITING_HELPERS: "awaiting_helpers",
+  AWAITING_ROLLS: "awaiting_rolls",
+  RESOLVED: "resolved",
+  CANCELLED: "cancelled",
+});
+
+export const PARTICIPANT_ROLES = Object.freeze({
+  LEADER: "leader",
+  HELPER: "helper",
+  PARTICIPANT: "participant",
+});
+
+export const PARTICIPANT_STATUS = Object.freeze({
+  PENDING: "pending",
+  ROLLED: "rolled",
+  SKIPPED: "skipped",
+});
+
 export const DELIVERY_MODES = Object.freeze({
   POPUP: "popup",
   CHAT: "chat",

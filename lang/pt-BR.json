@@ -85,7 +85,12 @@
         "OpenCheck": "Teste aberto: sem CD e sem veredito.",
         "HiddenDC": "Ocultar CD",
         "HiddenDCHint": "Jogadores não veem a CD nem o veredito de sucesso/falha.",
-        "AllowTake10": "Permitir Escolher 10",
+        "SituationalBonus": "Bônus situacional",
+        "SituationalBonusHint": "Aplicado a todos (-30 a +30). Shift+clique ajusta de 5 em 5.",
+        "SituationalDecrease": "Diminuir bônus situacional",
+        "SituationalIncrease": "Aumentar bônus situacional",
+        "RollMode": "Modo de rolagem",
+        "RollModeHint": "Definido pelo Mestre; jogadores não podem alterar.",
         "GroupCriterion": "Critério do grupo",
         "Delivery": "Entrega"
       },
@@ -145,7 +150,10 @@
         "Pending": "Aguardando",
         "Skipped": "Pulado",
         "Cancelled": "Teste cancelado",
-        "Completed": "Teste concluído"
+        "Completed": "Teste concluído",
+        "WaitingHelpers": "Aguardando ajudantes",
+        "Closed": "Teste encerrado",
+        "Superseded": "Substituído por um novo teste"
       },
       "Role": {
         "Leader": "Líder",
@@ -153,19 +161,10 @@
       },
       "Natural": "Natural",
       "Controls": {
-        "Bonus": "Bônus",
-        "BonusHint": "Bônus situacional (-30 a +30)",
-        "RollMode": "Modo de rolagem",
         "Roll": "Rolar",
         "RollFor": "Rolar pelo PJ",
         "Skip": "Pular",
         "Cancel": "Cancelar teste"
-      },
-      "RollMode": {
-        "Normal": "Normal",
-        "Advantage": "Vantagem (2d20 maior)",
-        "Disadvantage": "Desvantagem (2d20 menor)",
-        "Take10": "Escolher 10"
       },
       "Group": {
         "Individual": "Individual",
@@ -180,7 +179,8 @@
         "Confirm": "Cancelar este teste para todos os jogadores?"
       },
       "Errors": {
-        "ActionFailed": "Ação do Fatecast falhou: {error}"
+        "ActionFailed": "Ação do Fatecast falhou: {error}",
+        "Rejected": "Fatecast: o mestre recusou a ação ({error})"
       }
     },
     "Popup": {
@@ -195,23 +195,24 @@
       "Roll": "Rolar",
       "Take10Action": "Escolher 10",
       "Rolling": "Rolando…",
+      "DifficultyClass": "Classe de Dificuldade",
+      "Close": "Fechar",
+      "YourTurn": "Sua vez: {name}",
+      "Medal": {
+        "Bonus": "Bônus",
+        "Penalty": "Penalidade",
+        "Help": "Ajuda",
+        "Natural": "Natural",
+        "Tray": "Modificadores"
+      },
       "Badge": {
-        "DC": "CD",
-        "Sealed": "CD Selada",
         "Open": "Teste Aberto",
         "Modifier": "Modificador"
       },
-      "Situational": {
-        "Label": "Situacional",
-        "Hint": "Shift+clique ajusta de 5 em 5",
-        "Decrease": "Diminuir modificador situacional",
-        "Increase": "Aumentar modificador situacional"
-      },
       "RollMode": {
-        "Label": "Modo de rolagem",
         "Normal": "Normal",
-        "Advantage": "Melhor de 2",
-        "Disadvantage": "Pior de 2",
+        "Advantage": "2d20 (Maior)",
+        "Disadvantage": "2d20 (Menor)",
         "Take10": "Escolher 10"
       },
       "Status": {
@@ -219,13 +220,6 @@
         "Rolling": "Rolando",
         "Rolled": "Rolado",
         "Skipped": "Pulado"
-      },
-      "Stack": {
-        "Natural": "Dado",
-        "Base": "Modificador",
-        "Help": "Ajuda",
-        "Situational": "Situacional",
-        "Total": "Total"
       },
       "Group": {
         "Summary": "Grupo",
@@ -240,7 +234,6 @@
         "HelperDc": "contra CD {dc}",
         "Contribution": "+{bonus}",
         "Total": "Bônus de ajuda",
-        "Locked": "Ajuda travada",
         "NoHelpers": "Nenhum ajudante neste teste."
       },
       "GM": {

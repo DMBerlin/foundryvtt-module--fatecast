@@ -277,6 +277,29 @@
   grid-column: 2;
 }
 
+/* GM-defined roll parameters */
+.fatecast-requester-app .fc-bonus-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.fatecast-requester-app .fc-bonus-step {
+  width: 2rem;
+  justify-content: center;
+}
+
+.fatecast-requester-app .fc-bonus-input {
+  width: 4.5rem !important;
+  text-align: center;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.fatecast-requester-app .fc-bonus-input.is-negative {
+  color: var(--fcx-failure);
+}
+
 /* Targets */
 .fatecast-requester-app .fc-target-quick {
   display: flex;
@@ -666,30 +689,34 @@
 .fatecast-chat-card .fc-status--skipped { color: var(--fcx-muted); }
 
 .fatecast-chat-card .fc-roll-controls {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
 }
 
-.fatecast-chat-card .fc-bonus {
-  display: flex;
-  align-items: center;
-  gap: 0.2rem;
-  font-size: 0.7rem;
-  color: var(--fcx-muted);
+.fatecast-chat-card .fc-roll-controls .fc-btn--roll {
+  flex: 1 1 auto;
 }
 
-.fatecast-chat-card .fc-roll-controls input[type="number"] {
-  width: 3rem;
-  height: 24px;
-  text-align: center;
+/* Read-only GM-defined modifiers */
+.fatecast-chat-card .fc-badge--modifier,
+.fatecast-chat-card .fc-badge--sheet,
+.fatecast-chat-card .fc-badge--help {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--fcx-accent);
+  border-color: color-mix(in srgb, var(--fcx-accent) 60%, transparent);
 }
 
-.fatecast-chat-card .fc-roll-controls select {
-  min-width: 0;
-  height: 24px;
-  font-size: 0.75rem;
+.fatecast-chat-card .fc-badge--penalty {
+  color: var(--fcx-failure);
+  border-color: color-mix(in srgb, var(--fcx-failure) 60%, transparent);
+}
+
+.fatecast-chat-card .fc-badge--sheet {
+  color: var(--fcx-text);
+  border-color: var(--fcx-line);
 }
 
 .fatecast-chat-card .fc-btn {
@@ -782,3 +809,6 @@
 
 .fatecast-chat-card .fc-banner--completed { color: var(--fcx-success); border: 1px solid var(--fcx-success); }
 .fatecast-chat-card .fc-banner--cancelled { color: var(--fcx-failure); border: 1px solid var(--fcx-failure); }
+/* Hidden DC: completion must not hint at success; closed/superseded checks are inert. */
+.fatecast-chat-card .fc-banner--neutral,
+.fatecast-chat-card .fc-banner--closed { color: var(--fcx-muted); border: 1px dashed var(--fcx-muted); }

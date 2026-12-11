@@ -1,6 +1,15 @@
 // Authoritative check-session state machine (runs on the active GM). Pure module:
 // no Foundry globals, so it is fully covered by node:test.
-import { CHECK_MODES, DELIVERY_MODES, GROUP_CRITERIA, HELP_BASE_DC, NAT20_RULES } from "./constants.mjs";
+import {
+  CHECK_MODES,
+  DELIVERY_MODES,
+  GROUP_CRITERIA,
+  HELP_BASE_DC,
+  NAT20_RULES,
+  PARTICIPANT_ROLES,
+  PARTICIPANT_STATUS,
+  SESSION_PHASES,
+} from "./constants.mjs";
 import {
   calculateHelpBonus,
   evaluateCheckResult,
@@ -8,24 +17,7 @@ import {
   projectSessionForAudience,
 } from "./t20/rules.mjs";
 
-export const SESSION_PHASES = Object.freeze({
-  AWAITING_HELPERS: "awaiting_helpers",
-  AWAITING_ROLLS: "awaiting_rolls",
-  RESOLVED: "resolved",
-  CANCELLED: "cancelled",
-});
-
-export const PARTICIPANT_ROLES = Object.freeze({
-  LEADER: "leader",
-  HELPER: "helper",
-  PARTICIPANT: "participant",
-});
-
-export const PARTICIPANT_STATUS = Object.freeze({
-  PENDING: "pending",
-  ROLLED: "rolled",
-  SKIPPED: "skipped",
-});
+export { PARTICIPANT_ROLES, PARTICIPANT_STATUS, SESSION_PHASES };
 
 export const GM_ACTIONS = Object.freeze({
   SKIP: "skip",
@@ -45,6 +37,59 @@ export const SESSION_EVENTS = Object.freeze({
   CLOSE: "close",
   SUPERSEDED: "superseded",
 });
+
+export const SESSION_ROLL_MODES = Object.freeze({
+  NORMAL: "normal",
+  KEEP_HIGHEST: "kh",
+  KEEP_LOWEST: "kl",
+  TAKE10: "take10",
+});
+
+/** A closed or superseded session is terminal for every audience: nothing stays actionable. */
+export function isSessionClosed(session) {
+  return Boolean(session?.closed || session?.superseded);
+}
+
+/**
+ * Whether the authoritative phase lets this participant roll (or be rolled/skipped for) now.
+ * Help mode: helpers only while awaiting helpers, the leader only once help is locked.
+ */
+export function isParticipantRollable(session, participant) {
+  if (!session || !participant || participant.status !== PARTICIPANT_STATUS.PENDING) return false;
+  if (isSessionClosed(session) || session.cancelled) return false;
+  const { phase } = session;
+  if (phase !== SESSION_PHASES.AWAITING_HELPERS && phase !== SESSION_PHASES.AWAITING_ROLLS) return false;
+  if (session.mode !== CHECK_MODES.HELP) return phase === SESSION_PHASES.AWAITING_ROLLS;
+  return phase === SESSION_PHASES.AWAITING_HELPERS
+    ? participant.role === PARTICIPANT_ROLES.HELPER
+    : participant.role === PARTICIPANT_ROLES.LEADER;
+}
+
+export const SITUATIONAL_BONUS_MIN = -30;
+export const SITUATIONAL_BONUS_MAX = 30;
+
+const VALID_ROLL_MODES = new Set(Object.values(SESSION_ROLL_MODES));
+const ROLL_MODE_ALIASES = Object.freeze({ advantage: "kh", disadvantage: "kl" });
+// Session roll modes mapped onto the adapter's d20 vocabulary (take10 is a separate flag).
+const EVALUATOR_ROLL_MODES = Object.freeze({
+  [SESSION_ROLL_MODES.NORMAL]: "normal",
+  [SESSION_ROLL_MODES.KEEP_HIGHEST]: "advantage",
+  [SESSION_ROLL_MODES.KEEP_LOWEST]: "disadvantage",
+  [SESSION_ROLL_MODES.TAKE10]: "normal",
+});
+
+/** GM-defined situational bonus: integer clamped to [-30, 30]; anything non-finite is 0. */
+export function normalizeSessionSituationalBonus(value) {
+  const n = Math.trunc(Number(value ?? 0));
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(SITUATIONAL_BONUS_MIN, Math.min(SITUATIONAL_BONUS_MAX, n)) || 0;
+}
+
+/** GM-defined roll mode: `normal`, `kh`, `kl` or `take10` (unknown values fall back to `normal`). */
+export function normalizeSessionRollMode(value) {
+  const key = typeof value === "string" ? (ROLL_MODE_ALIASES[value] ?? value) : null;
+  return key && VALID_ROLL_MODES.has(key) ? key : SESSION_ROLL_MODES.NORMAL;
+}
 
 const SUPPORTED_MODES = new Set([CHECK_MODES.INDIVIDUAL, CHECK_MODES.GROUP, CHECK_MODES.HELP]);
 const VALID_ROLES = new Set(Object.values(PARTICIPANT_ROLES));
@@ -108,7 +153,8 @@ function normalizeParticipant(raw, mode, index) {
     margin: null,
     autoOutcome: false,
     helpBonus: null,
-    baseModifier: null,
+    // Sheet-modifier preview computed by the GM at session start; replaced by the rolled value.
+    baseModifier: finiteOr(raw.baseModifier, null),
     situationalBonus: null,
     helpBonusApplied: null,
     take10: false,
@@ -190,6 +236,9 @@ export class SessionManager {
       oficioKey: config.oficioKey ?? null,
       dc,
       hiddenDc: Boolean(config.hiddenDc),
+      // Roll-time parameters are GM-defined here and enforced on every roll.
+      situationalBonus: normalizeSessionSituationalBonus(config.situationalBonus),
+      rollMode: normalizeSessionRollMode(config.rollMode ?? (config.take10 === true ? SESSION_ROLL_MODES.TAKE10 : null)),
       groupCriterion,
       allowUntrainedOverride: Boolean(config.allowUntrainedOverride),
       closed: false,
@@ -406,14 +455,15 @@ export class SessionManager {
 
     const helpBonusApplied =
       isHelp && participant.role === PARTICIPANT_ROLES.LEADER ? session.helpBonusTotal : 0;
-    // The check itself is defined by the session; callers only choose roll-time modifiers.
+    // Every roll parameter is defined by the GM on the session; caller-supplied
+    // situationalBonus / rollMode / take10 are ignored on purpose.
     const evalOptions = {
       skillKey: session.skillKey,
       attributeKey: session.attributeKey,
       oficioKey: session.oficioKey,
-      situationalBonus: options?.situationalBonus ?? 0,
-      rollMode: options?.rollMode ?? "normal",
-      take10: options?.take10 === true,
+      situationalBonus: session.situationalBonus,
+      rollMode: EVALUATOR_ROLL_MODES[session.rollMode],
+      take10: session.rollMode === SESSION_ROLL_MODES.TAKE10,
       allowUntrainedOverride: Boolean(
         session.allowUntrainedOverride || (isGM && options?.allowUntrainedOverride),
       ),
@@ -462,10 +512,10 @@ export class SessionManager {
       margin: outcome.margin,
       autoOutcome: outcome.autoOutcome,
       baseModifier: finiteOr(result.baseModifier, null),
-      situationalBonus: finiteOr(result.situationalBonus, 0),
+      situationalBonus: finiteOr(result.situationalBonus, session.situationalBonus),
       helpBonusApplied: finiteOr(result.helpBonusApplied, helpBonusApplied),
       take10,
-      rollMode: result.rollMode ?? (take10 ? "take10" : "normal"),
+      rollMode: take10 ? SESSION_ROLL_MODES.TAKE10 : session.rollMode,
       formula: result.formula ?? null,
       rollJSON: result.rollJSON ?? null,
       attemptId: attemptId ?? null,

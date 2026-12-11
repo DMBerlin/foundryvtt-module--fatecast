@@ -91,10 +91,31 @@
     <span>{{localize "FATECAST.Requester.Rules.HiddenDC"}}</span>
     <small>{{localize "FATECAST.Requester.Rules.HiddenDCHint"}}</small>
   </label>
-  <label class="fc-check">
-    <input type="checkbox" data-field="allowTake10" {{#if allowTake10}}checked{{/if}}>
-    <span>{{localize "FATECAST.Requester.Rules.AllowTake10"}}</span>
-  </label>
+
+  <div class="fc-field">
+    <span>{{localize "FATECAST.Requester.Rules.SituationalBonus"}}</span>
+    <div class="fc-bonus-row">
+      <button type="button" class="fc-chip fc-bonus-step" data-action="stepSituational" data-step="-1" aria-label="{{localize "FATECAST.Requester.Rules.SituationalDecrease"}}" {{#if bonusAtMin}}disabled{{/if}}>
+        <i class="fa-solid fa-minus" inert></i>
+      </button>
+      <input type="number" class="fc-bonus-input {{#if bonusNegative}}is-negative{{/if}}" data-field="situationalBonus" value="{{situationalBonus}}" min="{{bonusMin}}" max="{{bonusMax}}" step="1" inputmode="numeric">
+      <button type="button" class="fc-chip fc-bonus-step" data-action="stepSituational" data-step="1" aria-label="{{localize "FATECAST.Requester.Rules.SituationalIncrease"}}" {{#if bonusAtMax}}disabled{{/if}}>
+        <i class="fa-solid fa-plus" inert></i>
+      </button>
+      <button type="button" class="fc-chip fc-chip--ghost" data-action="stepSituational" data-step="reset">0</button>
+    </div>
+    <small class="fc-hint">{{localize "FATECAST.Requester.Rules.SituationalBonusHint"}}</small>
+  </div>
+
+  <div class="fc-field">
+    <span>{{localize "FATECAST.Requester.Rules.RollMode"}}</span>
+    <div class="fc-segmented fc-segmented--wrap fc-roll-modes" role="radiogroup" aria-label="{{localize "FATECAST.Requester.Rules.RollMode"}}">
+      {{#each rollModes}}
+      <button type="button" class="{{#if active}}is-active{{/if}}" data-action="setRollMode" data-roll-mode="{{value}}" role="radio" aria-checked="{{active}}">{{localize label}}</button>
+      {{/each}}
+    </div>
+    <small class="fc-hint">{{localize "FATECAST.Requester.Rules.RollModeHint"}}</small>
+  </div>
 
   {{#if isGroup}}
   <label class="fc-field">

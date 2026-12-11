@@ -1,5 +1,15 @@
-import { CHECK_MODES, HELP_BASE_DC, MODULE_ID, SETTINGS, THEMES } from "../constants.mjs";
+import {
+  CHECK_MODES,
+  DELIVERY_MODES,
+  HELP_BASE_DC,
+  MODULE_ID,
+  PARTICIPANT_ROLES,
+  SESSION_PHASES,
+  SETTINGS,
+  THEMES,
+} from "../constants.mjs";
 import { calculateHelpBonus, extractNatural } from "../t20/rules.mjs";
+import { SESSION_EVENTS, isParticipantRollable, isSessionClosed } from "../session.mjs";
 import { gmAction, requestRoll } from "../socket.mjs";
 import { playSfx, unlockAudio } from "../audio.mjs";
 import { animateRoll3D, isDsnAvailable } from "../dice/dsn-bridge.mjs";
@@ -8,20 +18,18 @@ import {
   prefersReducedMotion,
   renderNativeD20Html,
   setNativeD20State,
+  setNativeD20Value,
 } from "../dice/native-d20.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 const PART_IDS = Object.freeze(["header", "stage", "controls", "gmbar"]);
-const SITUATIONAL_MIN = -30;
-const SITUATIONAL_MAX = 30;
-const ROLL_MODES = Object.freeze([
-  { key: "normal", label: "FATECAST.Popup.RollMode.Normal" },
-  { key: "kh", label: "FATECAST.Popup.RollMode.Advantage" },
-  { key: "kl", label: "FATECAST.Popup.RollMode.Disadvantage" },
-  { key: "take10", label: "FATECAST.Popup.RollMode.Take10" },
-]);
-const ROLL_MODE_KEYS = new Set(ROLL_MODES.map((m) => m.key));
+/** Read-only medal labels for the GM-defined roll mode (players never choose it). */
+const ROLL_MODE_MEDALS = Object.freeze({
+  kh: { label: "FATECAST.Popup.RollMode.Advantage", icon: "fa-angles-up" },
+  kl: { label: "FATECAST.Popup.RollMode.Disadvantage", icon: "fa-angles-down" },
+  take10: { label: "FATECAST.Popup.RollMode.Take10", icon: "fa-hand-holding" },
+});
 const MODE_LABELS = Object.freeze({
   [CHECK_MODES.INDIVIDUAL]: "FATECAST.Modes.Individual",
   [CHECK_MODES.GROUP]: "FATECAST.Modes.Group",
@@ -29,18 +37,18 @@ const MODE_LABELS = Object.freeze({
   [CHECK_MODES.OPPOSED]: "FATECAST.Modes.Opposed",
   [CHECK_MODES.EXTENDED]: "FATECAST.Modes.Extended",
 });
-const HELP_PHASE_HELPERS = new Set(["help", "helpers"]);
-const HELP_PHASE_LEADER = new Set(["leader", "main"]);
-const CLOSED_PHASES = new Set(["closed", "cancelled", "canceled", "aborted"]);
+/** Events that end the popup's lifetime regardless of the snapshot they carry. */
+const TERMINAL_EVENTS = new Set([SESSION_EVENTS.CLOSE, SESSION_EVENTS.SUPERSEDED, "session_closed"]);
 const PENDING_STATUSES = new Set(["pending", "waiting", "awaiting", "ready"]);
 const ROLLING_STATUSES = new Set(["rolling", "submitted", "processing"]);
-const LAYOUT_WIDTH = Object.freeze({ hero: 540, help: 780, grid: 780 });
+const LAYOUT_WIDTH = Object.freeze({ hero: 460, help: 780, grid: 780 });
 const MINIMIZED_WIDTH = 320;
 const VISUAL_GRACE_MS = 1800;
 const SUBMIT_SAFETY_MS = 12000;
 const SEEN_VISUALS_MAX = 200;
 const VIEWPORT_MARGIN = 24;
-const STEP_DELAY_MS = 420;
+const STEP_DELAY_MS = 380;
+const COUNT_UP_MS = 320;
 const DEFAULT_PORTRAIT = "icons/svg/mystery-man.svg";
 
 /* -------------------------------------------- */
@@ -91,12 +99,6 @@ function visualIdentity(evt) {
   return `${base}|p:${evt.phase ?? ""}|r:${evt.revision ?? ""}|t:${total ?? ""}`;
 }
 
-function clampSituational(value) {
-  const n = typeof value === "number" ? value : Number(String(value ?? "").trim() || 0);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(SITUATIONAL_MIN, Math.min(SITUATIONAL_MAX, Math.trunc(n)));
-}
-
 function safeSetting(key) {
   try {
     return game.settings?.get(MODULE_ID, key);
@@ -125,7 +127,7 @@ function modifierOf(p) {
   return num(p?.modifier) ?? num(p?.baseModifier) ?? num(p?.mod);
 }
 
-const isHelper = (p) => p?.role === "helper";
+const isHelper = (p) => p?.role === PARTICIPANT_ROLES.HELPER;
 const isSkipped = (p) => p?.status === "skipped";
 const isPending = (p) =>
   Boolean(p) && !isSkipped(p) && num(p.total) === null && (PENDING_STATUSES.has(p.status) || p.status == null);
@@ -133,14 +135,20 @@ const isPending = (p) =>
 function ownsParticipant(p) {
   const userId = game.user?.id;
   if (!p || !userId) return false;
+  if (Array.isArray(p.ownerUserIds) && p.ownerUserIds.includes(userId)) return true;
   if (Array.isArray(p.ownerIds) && p.ownerIds.includes(userId)) return true;
   if (p.userId && p.userId === userId) return true;
   const doc = resolveDoc(p.actorUuid);
   return Boolean((doc?.actor ?? doc)?.isOwner);
 }
 
-function canUserRoll(p) {
-  return isPending(p) && (isGM() || ownsParticipant(p));
+/** Pending, allowed by the authoritative phase (Help: helpers first, then the leader), and owned. */
+function canUserRoll(p, session) {
+  return isPending(p) && isParticipantRollable(session, p) && (isGM() || ownsParticipant(p));
+}
+
+function isTerminalSession(session) {
+  return isSessionClosed(session) || Boolean(session?.cancelled) || session?.phase === SESSION_PHASES.CANCELLED;
 }
 
 function localizeConfigLabel(entry) {
@@ -170,15 +178,16 @@ function helperContribution(p) {
   }
 }
 
-function verdictFor({ success, isNat20, isNat1, neutral }) {
+/** Critical verdicts require an automatic outcome (RAW 20/1), exactly like the chat card. */
+function verdictFor({ success, isNat20, isNat1, autoOutcome, neutral }) {
   if (neutral || typeof success !== "boolean") {
     return { key: "recorded", cue: "recorded", cls: "is-recorded", label: L("FATECAST.Verdict.Recorded") };
   }
-  if (success && isNat20) {
+  if (success && isNat20 && autoOutcome) {
     return { key: "critSuccess", cue: "nat20", cls: "is-crit-success", label: L("FATECAST.Verdict.CriticalSuccess") };
   }
   if (success) return { key: "success", cue: "success", cls: "is-success", label: L("FATECAST.Verdict.Success") };
-  if (isNat1) {
+  if (isNat1 && autoOutcome) {
     return { key: "critFailure", cue: "nat1", cls: "is-crit-failure", label: L("FATECAST.Verdict.CriticalFailure") };
   }
   return { key: "failure", cue: "failure", cls: "is-failure", label: L("FATECAST.Verdict.Failure") };
@@ -197,45 +206,50 @@ function parseRollData(roll) {
 }
 
 /**
- * Normalizes a roll visual event. Expected (all optional except ids):
- * { sessionId, participantId, roll|rollJson, rollerUserId|userId, natural, total,
- *   baseModifier|modifier, helpBonus, situational, rollMode, take10, isNat20, isNat1, success }
+ * Normalizes a roll visual event. The authoritative participant snapshot carried by the event
+ * (`evt.participant`) wins over loose top-level fields, so the die never falls back to "?"/"+0".
+ * Accepts { sessionId, participantId, attemptId, roll|rollJson|rollJSON, rollerUserId, participant,
+ * natural, total, baseModifier, helpBonus, situationalBonus, rollMode, take10, isNat20, isNat1, success }.
  */
-function normalizeVisual(evt, { fallbackHelp = 0 } = {}) {
-  const roll = evt.roll ?? evt.rollJson ?? null;
+function normalizeVisual(evt, { fallbackHelp = 0, session = null } = {}) {
+  const p = evt.participant && typeof evt.participant === "object" ? evt.participant : {};
+  const roll = evt.roll ?? evt.rollJson ?? evt.rollJSON ?? p.rollJSON ?? null;
   const rollData = parseRollData(roll);
-  const take10 = Boolean(evt.take10 ?? evt.rollMode === "take10");
-  let natural = Number.isInteger(evt.natural) ? evt.natural : extractNatural(rollData?.terms);
+  const rollMode = p.rollMode ?? evt.rollMode ?? session?.rollMode ?? "normal";
+  const take10 = Boolean(p.take10 ?? evt.take10 ?? rollMode === "take10");
+  let natural = Number.isInteger(evt.natural) ? evt.natural : Number.isInteger(p.natural) ? p.natural : extractNatural(rollData?.terms);
   if (take10 && natural === null) natural = 10;
-  const total = num(evt.total) ?? num(rollData?.total);
-  const help = num(evt.helpBonus) ?? fallbackHelp ?? 0;
-  const situational = num(evt.situational) ?? 0;
-  let base = num(evt.baseModifier) ?? num(evt.modifier);
+  const total = num(evt.total) ?? num(p.total) ?? num(rollData?.total);
+  const help = num(evt.helpBonus) ?? num(p.helpBonusApplied) ?? fallbackHelp ?? 0;
+  const situational = num(evt.situationalBonus) ?? num(p.situationalBonus) ?? num(session?.situationalBonus) ?? 0;
+  let base = num(evt.baseModifier) ?? num(p.baseModifier) ?? num(evt.modifier);
   if (base === null && total !== null && natural !== null) base = total - natural - help - situational;
-  const attemptId = evt.attemptId ?? null;
+  const attemptId = evt.attemptId ?? p.attemptId ?? null;
+  const flag = (key) => (typeof evt[key] === "boolean" ? evt[key] : typeof p[key] === "boolean" ? p[key] : null);
+  const success = flag("success");
   return {
     participantId: evt.participantId,
     attemptId,
     key: attemptId ? `a:${attemptId}` : `v:${evt.phase ?? ""}:${evt.revision ?? ""}:${total ?? ""}`,
     roll,
-    rollerUserId: evt.rollerUserId ?? evt.userId ?? null,
+    rollerUserId: evt.rollerUserId ?? p.rolledByUserId ?? evt.userId ?? null,
     natural,
     total,
     base: base ?? 0,
     help,
     situational,
+    rollMode: take10 ? "take10" : rollMode,
     take10,
-    isNat20: !take10 && (typeof evt.isNat20 === "boolean" ? evt.isNat20 : natural === 20),
-    isNat1: !take10 && (typeof evt.isNat1 === "boolean" ? evt.isNat1 : natural === 1),
-    success: typeof evt.success === "boolean" ? evt.success : null,
+    isNat20: !take10 && (flag("isNat20") ?? natural === 20),
+    isNat1: !take10 && (flag("isNat1") ?? natural === 1),
+    autoOutcome: flag("autoOutcome") === true,
+    success,
   };
 }
 
 function freshState(sessionId = null) {
   return {
     sessionId,
-    situational: 0,
-    rollMode: "normal",
     minimized: false,
     seq: 0,
     /** Bumped whenever every in-flight visual must be invalidated (stage change, close, replacement). */
@@ -250,6 +264,8 @@ function freshState(sessionId = null) {
     submitTimer: null,
     gmPending: new Set(),
     revealed: new Map(),
+    /** Participants revealed since the last stage paint: their verdict plays its one-shot entrance. */
+    landing: new Set(),
     graceTimers: new Map(),
     lastVisual: new Map(),
     lastPhase: null,
@@ -284,13 +300,20 @@ function disposeState(st) {
 function resultOf(p, st) {
   const visual = st.lastVisual.get(p.id);
   if (num(p.total) !== null) {
+    // Authoritative snapshot first: a rolled participant always shows its real breakdown.
+    const take10 = Boolean(p.take10 ?? visual?.take10);
     return {
       key: participantKey(p),
       total: p.total,
-      natural: Number.isInteger(p.natural) ? p.natural : (visual?.natural ?? null),
+      natural: Number.isInteger(p.natural) ? p.natural : (visual?.natural ?? (take10 ? 10 : null)),
+      base: num(p.baseModifier) ?? visual?.base ?? null,
+      help: num(p.helpBonusApplied) ?? visual?.help ?? 0,
+      situational: num(p.situationalBonus) ?? visual?.situational ?? 0,
+      rollMode: take10 ? "take10" : (p.rollMode ?? visual?.rollMode ?? "normal"),
       isNat20: Boolean(p.isNat20 ?? visual?.isNat20),
       isNat1: Boolean(p.isNat1 ?? visual?.isNat1),
-      take10: Boolean(p.take10 ?? visual?.take10),
+      take10,
+      autoOutcome: typeof p.autoOutcome === "boolean" ? p.autoOutcome : Boolean(visual?.autoOutcome),
       success: typeof p.success === "boolean" ? p.success : (visual?.success ?? null),
     };
   }
@@ -298,16 +321,21 @@ function resultOf(p, st) {
   return null;
 }
 
-function d20For({ result, revealed, rolling, neutral, skipped }) {
+function d20StateFor(result, neutral) {
+  if (result.take10) return "take10";
+  if (!neutral && result.isNat20) return "nat20";
+  if (!neutral && result.isNat1) return "nat1";
+  return "settled";
+}
+
+/** Grid dice show the natural face; the hero die settles on the final total (BG3 style). */
+function d20For({ result, revealed, rolling, neutral, skipped, showTotal = false }) {
   if (skipped) return renderNativeD20Html({ value: "—" });
   if (revealed && result) {
-    let state = "settled";
-    if (result.take10) state = "take10";
-    else if (!neutral && result.isNat20) state = "nat20";
-    else if (!neutral && result.isNat1) state = "nat1";
-    return renderNativeD20Html({ value: result.take10 ? 10 : (result.natural ?? "?"), state });
+    const value = showTotal ? result.total : result.take10 ? 10 : (result.natural ?? "?");
+    return renderNativeD20Html({ value, state: d20StateFor(result, neutral) });
   }
-  return renderNativeD20Html({ value: "?", state: rolling ? "rolling" : "idle" });
+  return renderNativeD20Html({ value: rolling ? "…" : "20", state: rolling ? "waiting" : "idle" });
 }
 
 function statusOf(p, { revealed, rolling }) {
@@ -315,6 +343,23 @@ function statusOf(p, { revealed, rolling }) {
   if (revealed) return { cls: "is-rolled", label: L("FATECAST.Popup.Status.Rolled") };
   if (rolling) return { cls: "is-rolling", label: L("FATECAST.Popup.Status.Rolling") };
   return { cls: "is-pending", label: L("FATECAST.Popup.Status.Pending") };
+}
+
+function situationalMedal(value) {
+  if (!num(value)) return null;
+  return {
+    key: "situational",
+    cls: value > 0 ? "is-bonus" : "is-penalty",
+    icon: value > 0 ? "fa-arrow-trend-up" : "fa-arrow-trend-down",
+    label: L(value > 0 ? "FATECAST.Popup.Medal.Bonus" : "FATECAST.Popup.Medal.Penalty"),
+    valueText: signed(value),
+  };
+}
+
+function rollModeMedal(rollMode) {
+  const entry = ROLL_MODE_MEDALS[rollMode];
+  if (!entry) return null;
+  return { key: "mode", cls: `is-mode is-mode-${rollMode}`, icon: entry.icon, label: L(entry.label), valueText: "" };
 }
 
 function buildView(session, st) {
@@ -325,9 +370,12 @@ function buildView(session, st) {
   const dc = secret ? null : num(session.dc);
   const neutral = secret || dc === null;
   const isHelpMode = mode === CHECK_MODES.HELP;
-  const helpPhase1 = isHelpMode && HELP_PHASE_HELPERS.has(session.phase);
+  const helpPhase1 = isHelpMode && session.phase === SESSION_PHASES.AWAITING_HELPERS;
   const helpers = isHelpMode ? participants.filter(isHelper) : [];
   const leader = isHelpMode ? (participants.find((p) => !isHelper(p)) ?? null) : null;
+  const sessionRollMode = typeof session.rollMode === "string" ? session.rollMode : "normal";
+  const sessionSituational = num(session.situationalBonus) ?? 0;
+  const take10Session = sessionRollMode === "take10";
 
   let layout = "grid";
   let heroParticipant = null;
@@ -340,12 +388,15 @@ function buildView(session, st) {
   }
   if (layout === "hero" && !heroParticipant) layout = "grid";
 
-  const cardFor = (p) => {
+  const ctaLabelFor = (busy) => L(busy ? "FATECAST.Popup.Rolling" : take10Session ? "FATECAST.Popup.Take10Action" : "FATECAST.Popup.Roll");
+  const ctaIcon = take10Session ? "fa-hand-holding" : "fa-dice-d20";
+
+  const cardFor = (p, { showTotal = false } = {}) => {
     const result = resultOf(p, st);
     const revealed = Boolean(result) && st.revealed.get(p.id) === result.key;
     const rolling = !revealed && (st.animating.has(p.id) || st.submitting === p.id || Boolean(result) || ROLLING_STATUSES.has(p.status));
     const status = statusOf(p, { revealed, rolling });
-    const rollable = canUserRoll(p);
+    const rollable = canUserRoll(p, session);
     const helper = isHelper(p);
     // Helpers roll against the public Help DC, but a hidden-DC audience still gets the strict
     // neutral policy: no crit styling, no success/failure cues, only a "Recorded" verdict.
@@ -355,12 +406,14 @@ function buildView(session, st) {
     if (revealed && (!helper || secret)) verdict = verdictFor({ ...result, neutral: cardNeutral });
     let cue = verdict?.cue ?? null;
     if (helper && !secret && contribution !== null) cue = contribution > 0 ? "success" : "failure";
+    const modifier = revealed && result.base !== null ? result.base : modifierOf(p);
+    const busy = st.submitting === p.id || st.animating.has(p.id);
     return {
       id: p.id,
       name: p.name ?? "",
       img: portraitOf(p),
-      modifier: modifierOf(p),
-      modifierText: signed(modifierOf(p)),
+      modifier,
+      modifierText: signed(modifier),
       result,
       revealed,
       rolling,
@@ -373,16 +426,19 @@ function buildView(session, st) {
       contributionCls: secret ? "is-neutral" : contribution > 0 ? "is-success" : "is-failure",
       cue,
       showCrit: !cardNeutral,
-      d20Html: d20For({ result, revealed, rolling, neutral: cardNeutral, skipped: isSkipped(p) }),
+      d20Html: d20For({ result, revealed, rolling, neutral: cardNeutral, skipped: isSkipped(p), showTotal }),
       canRoll: rollable && !st.submitting && !st.animating.has(p.id),
       showRoll: rollable,
-      canGm: gm && isPending(p),
+      ctaLabel: ctaLabelFor(busy),
+      ctaIcon,
+      canGm: gm && isPending(p) && isParticipantRollable(session, p),
       pending: isPending(p),
+      landing: revealed && st.landing.has(p.id),
     };
   };
 
-  const cards = layout === "hero" ? [] : (layout === "help" ? helpers : participants).map(cardFor);
-  const helperCards = isHelpMode ? helpers.map(cardFor) : [];
+  const cards = layout === "hero" ? [] : (layout === "help" ? helpers : participants).map((p) => cardFor(p));
+  const helperCards = isHelpMode ? helpers.map((p) => cardFor(p)) : [];
 
   const contributions = new Map(helpers.map((h) => [h.id, helperContribution(h) ?? 0]));
   const revealedHelp = helperCards.reduce((sum, c) => sum + (c.revealed ? contributions.get(c.id) : 0), 0);
@@ -390,46 +446,61 @@ function buildView(session, st) {
   const helpTotal = helpPhase1 ? revealedHelp : fullHelp;
 
   const checkLabel = resolveCheckLabel(session);
-  let dcBadge;
-  if (layout === "help") dcBadge = { kind: "dc", label: L("FATECAST.Popup.Badge.DC"), value: String(HELP_BASE_DC) };
-  else if (secret) dcBadge = { kind: "sealed", sealed: true, label: L("FATECAST.Popup.Badge.Sealed"), value: "?" };
-  else if (dc === null) dcBadge = { kind: "open", label: L("FATECAST.Popup.Badge.Open"), value: "—" };
-  else dcBadge = { kind: "dc", label: L("FATECAST.Popup.Badge.DC"), value: String(dc) };
+
+  // Session-wide GM-defined modifiers, shown read-only on every layout.
+  const sessionMedals = [situationalMedal(sessionSituational), rollModeMedal(sessionRollMode)].filter(Boolean);
 
   let hero = null;
   if (layout === "hero") {
-    const card = cardFor(heroParticipant);
-    const visual = st.lastVisual.get(heroParticipant.id);
-    const result = card.result;
-    const base = visual?.base ?? card.modifier;
-    const help = visual?.help ?? (isHelpMode ? helpTotal : 0);
-    const situational = visual?.situational ?? num(heroParticipant.situational) ?? 0;
-    const show = card.revealed;
-    const helpBadges = helperCards
+    const card = cardFor(heroParticipant, { showTotal: true });
+    const result = card.revealed ? card.result : null;
+    const help = result ? result.help : isHelpMode ? helpTotal : 0;
+    const situational = result ? result.situational : sessionSituational;
+    const rollMode = result ? result.rollMode : sessionRollMode;
+    const helpNames = helperCards
       .filter((c) => contributions.get(c.id) > 0)
-      .map((c) => ({ name: c.name, text: signed(contributions.get(c.id)) }));
+      .map((c) => `${c.name} ${signed(contributions.get(c.id))}`)
+      .join(" · ");
+    const medals = [
+      {
+        key: "base",
+        cls: "is-base",
+        icon: "fa-scroll",
+        label: checkLabel || L("FATECAST.Popup.Badge.Modifier"),
+        valueText: card.modifierText,
+      },
+      help
+        ? { key: "help", cls: "is-help", icon: "fa-handshake-angle", label: L("FATECAST.Popup.Medal.Help"), valueText: signed(help), tooltip: helpNames }
+        : null,
+      situationalMedal(situational),
+      rollModeMedal(rollMode),
+    ].filter(Boolean);
+    const busy = st.submitting === card.id || st.animating.has(card.id);
+    let naturalLabel = "";
+    let naturalText = "";
+    if (result) {
+      naturalLabel = L(result.take10 ? "FATECAST.Popup.RollMode.Take10" : "FATECAST.Popup.Medal.Natural");
+      naturalText = result.take10 ? "" : String(result.natural ?? "?");
+    }
     hero = {
       ...card,
+      rollable: card.showRoll && !card.revealed,
+      busy,
+      medals,
       hasHelp: isHelpMode,
-      helpBadges,
-      helpTotalText: signed(helpTotal),
-      helpTotal,
-      stack: [
-        { key: "natural", label: L("FATECAST.Popup.Stack.Natural"), valueText: show ? String(result.take10 ? 10 : (result.natural ?? "?")) : "", visible: show },
-        { key: "base", label: L("FATECAST.Popup.Stack.Base"), valueText: show ? signed(base) : "", visible: show && base !== null },
-        { key: "help", label: L("FATECAST.Popup.Stack.Help"), valueText: show ? signed(help) : "", visible: show && help !== 0 },
-        { key: "situational", label: L("FATECAST.Popup.Stack.Situational"), valueText: show ? signed(situational) : "", visible: show && situational !== 0 },
-        { key: "total", label: L("FATECAST.Popup.Stack.Total"), valueText: show ? String(result.total) : "", visible: show },
-      ],
+      naturalLabel,
+      naturalText,
+      showNatural: Boolean(result),
     };
   }
 
-  // Focus participant drives the primary CTA and GM bar.
+  // Focus participant drives the status line and the GM bar.
   const pool = layout === "hero" ? [heroParticipant] : layout === "help" ? helpers : participants;
   const pendingPool = pool.filter(isPending);
-  const focus = pendingPool.find((p) => !gm && ownsParticipant(p)) ?? pendingPool.find(canUserRoll) ?? pendingPool[0] ?? null;
-  const focusRollable = focus ? canUserRoll(focus) : false;
-  const busy = Boolean(st.submitting) || (focus ? st.animating.has(focus.id) : false);
+  const focus =
+    pendingPool.find((p) => !gm && ownsParticipant(p)) ?? pendingPool.find((p) => canUserRoll(p, session)) ?? pendingPool[0] ?? null;
+  const focusRollable = focus ? canUserRoll(focus, session) : false;
+  const focusActionable = Boolean(focus) && isParticipantRollable(session, focus);
 
   const done = participants.filter((p) => isSkipped(p) || num(p.total) !== null).length;
   const progressText = F("FATECAST.Popup.Progress", { done, total: participants.length });
@@ -446,15 +517,26 @@ function buildView(session, st) {
     };
   }
 
+  let dcBadge;
+  if (layout === "help") dcBadge = { kind: "dc", value: String(HELP_BASE_DC) };
+  else if (secret) dcBadge = { kind: "sealed", sealed: true, value: "??" };
+  else if (dc === null) dcBadge = { kind: "open", open: true, value: L("FATECAST.Popup.Badge.Open") };
+  else dcBadge = { kind: "dc", value: String(dc) };
+  dcBadge.label = L("FATECAST.Popup.DifficultyClass");
+
   const title = session.title || checkLabel || L("FATECAST.Title");
   const header = {
     title,
+    checkLabel: session.title && checkLabel ? checkLabel : "",
     modeLabel: L(MODE_LABELS[mode] ?? MODE_LABELS[CHECK_MODES.INDIVIDUAL]),
     phaseLabel: isHelpMode ? L(helpPhase1 ? "FATECAST.Popup.Help.Phase1" : "FATECAST.Popup.Help.Phase2") : "",
     progressText,
     minimized: st.minimized,
     toggleLabel: L(st.minimized ? "FATECAST.Popup.Restore" : "FATECAST.Popup.Minimize"),
     toggleIcon: st.minimized ? "fa-window-maximize" : "fa-window-minimize",
+    closeLabel: L("FATECAST.Popup.Close"),
+    dcBadge,
+    portrait: heroParticipant && layout === "hero" ? { img: portraitOf(heroParticipant), name: heroParticipant.name ?? "" } : null,
   };
 
   const stage = {
@@ -463,9 +545,9 @@ function buildView(session, st) {
     isHelp: layout === "help",
     isGrid: layout !== "hero",
     checkLabel,
-    dcBadge,
     hero,
     cards,
+    sessionMedals: layout === "hero" ? [] : sessionMedals,
     groupSummary,
     helpTotalText: signed(helpTotal),
     helpDcText: F("FATECAST.Popup.Help.HelperDc", { dc: HELP_BASE_DC }),
@@ -473,44 +555,43 @@ function buildView(session, st) {
     noHelpers: layout === "help" && helpers.length === 0,
   };
 
-  const waitingText = focus
-    ? F("FATECAST.Popup.Waiting", { name: focus.name ?? "" })
-    : L(done >= participants.length && participants.length ? "FATECAST.Popup.Complete" : "FATECAST.Popup.Spectating");
-  const controls = {
-    showRoll: focusRollable,
-    focusId: focus?.id ?? "",
-    focusName: focus?.name ?? "",
-    disabled: !focusRollable || busy,
-    busy,
-    ctaLabel: L(busy ? "FATECAST.Popup.Rolling" : st.rollMode === "take10" ? "FATECAST.Popup.Take10Action" : "FATECAST.Popup.Roll"),
-    waitingText,
-    inputId: `fatecast-situational-${session.sessionId}`,
-    situational: st.situational,
-    atMin: st.situational <= SITUATIONAL_MIN,
-    atMax: st.situational >= SITUATIONAL_MAX,
-    min: SITUATIONAL_MIN,
-    max: SITUATIONAL_MAX,
-    modes: ROLL_MODES.map((m) => ({ key: m.key, label: L(m.label), active: st.rollMode === m.key })),
-  };
+  let waitingText;
+  if (focus && focusRollable && !gm) waitingText = F("FATECAST.Popup.YourTurn", { name: focus.name ?? "" });
+  else if (focus) waitingText = F("FATECAST.Popup.Waiting", { name: focus.name ?? "" });
+  else waitingText = L(done >= participants.length && participants.length ? "FATECAST.Popup.Complete" : "FATECAST.Popup.Spectating");
+  const controls = { waitingText, yourTurn: Boolean(focus && focusRollable && !gm) };
 
   const gmbar = {
     focusId: focus?.id ?? "",
-    canSkip: Boolean(focus),
-    canRollFor: Boolean(focus),
+    canSkip: focusActionable,
+    canRollFor: focusActionable,
     showAdvance: helpPhase1,
     helpersDone: helpPhase1 && helpers.every((h) => !isPending(h)),
   };
 
-  return { layout, heroId: heroParticipant?.id ?? null, focusId: focus?.id ?? null, helpTotal, isHelpMode, neutral, header, stage, controls, gmbar };
+  const landingIds = [...(hero?.landing ? [hero.id] : []), ...cards.filter((c) => c.landing).map((c) => c.id)];
+
+  return {
+    layout,
+    heroId: heroParticipant?.id ?? null,
+    focusId: focus?.id ?? null,
+    helpTotal,
+    isHelpMode,
+    neutral,
+    landingIds,
+    header,
+    stage,
+    controls,
+    gmbar,
+  };
 }
+
+// `landing` only gates a one-shot entrance animation; it must never force a re-render by itself.
+const signatureReplacer = (key, value) => (key === "landing" ? undefined : value);
 
 function partSignature(partId, view) {
   if (!view) return "";
-  if (partId === "controls") {
-    const { situational, atMin, atMax, modes, ctaLabel, ...rest } = view.controls;
-    return JSON.stringify(rest);
-  }
-  return JSON.stringify(view[partId] ?? null);
+  return JSON.stringify(view[partId] ?? null, signatureReplacer);
 }
 
 /* -------------------------------------------- */
@@ -520,20 +601,21 @@ function partSignature(partId, view) {
 export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {
     id: "fatecast-roll-popup-{id}",
-    classes: ["fatecast", "fatecast-popup"],
+    classes: ["fatecast", "fatecast-popup", "fc-chromeless"],
     tag: "section",
+    // The framed window keeps ApplicationV2 positioning/lifecycle intact; its native header is
+    // hidden via CSS and replaced by the ornate header part (custom drag handle + close).
     window: {
       title: "FATECAST.Title",
       icon: "fa-solid fa-dice-d20",
       resizable: false,
       minimizable: false,
     },
-    position: { width: LAYOUT_WIDTH.hero, height: "auto", top: 90 },
+    position: { width: LAYOUT_WIDTH.hero, height: "auto" },
     actions: {
       roll: FatecastRollPopup.#onRoll,
-      situationalStep: FatecastRollPopup.#onSituationalStep,
-      setRollMode: FatecastRollPopup.#onSetRollMode,
       toggleMinimize: FatecastRollPopup.#onToggleMinimize,
+      closeLocal: FatecastRollPopup.#onCloseLocal,
       gmSkip: FatecastRollPopup.#onGmSkip,
       gmRollFor: FatecastRollPopup.#onGmRollFor,
       gmAdvanceHelp: FatecastRollPopup.#onGmAdvanceHelp,
@@ -575,7 +657,6 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
 
   async _prepareContext(options) {
     const context = await super._prepareContext(options);
-    // Rebuilt per render so local inputs (situational, roll mode) are always current.
     if (this.session) this.#view = buildView(this.session, this.fcState);
     return Object.assign(context, { isGM: isGM() });
   }
@@ -597,7 +678,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     for (const layout of Object.keys(LAYOUT_WIDTH)) {
       el.classList.toggle(`fc-layout-${layout}`, this.#view?.layout === layout);
     }
-    this.#bindSituationalInput();
+    this.#bindDragHandle();
   }
 
   _onClose(options) {
@@ -624,31 +705,40 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     }
   }
 
-  #bindSituationalInput() {
-    const input = this.element?.querySelector("[data-fc-situational]");
-    if (!input || input.dataset.fcBound) return;
-    input.dataset.fcBound = "1";
-    input.addEventListener("input", () => {
-      const n = input.valueAsNumber;
-      if (Number.isFinite(n)) this.fcState.situational = clampSituational(n);
+  /** Drags the window by the ornate header (the native Foundry header is hidden). */
+  #bindDragHandle() {
+    const handle = this.element?.querySelector("[data-fc-drag]");
+    if (!handle || handle.dataset.fcBound) return;
+    handle.dataset.fcBound = "1";
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || event.target.closest("button, a, input, select")) return;
+      const { left, top } = this.position ?? {};
+      if (!Number.isFinite(left) || !Number.isFinite(top)) return;
+      event.preventDefault();
+      const origin = { x: event.clientX, y: event.clientY, left, top };
+      let frame = null;
+      let last = null;
+      const move = (e) => {
+        last = e;
+        frame ??= requestAnimationFrame(() => {
+          frame = null;
+          if (!last || this.#closed || !this.rendered) return;
+          this.setPosition({ left: origin.left + last.clientX - origin.x, top: origin.top + last.clientY - origin.y });
+        });
+      };
+      const end = (e) => {
+        handle.releasePointerCapture?.(e.pointerId);
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", end);
+        handle.removeEventListener("pointercancel", end);
+        handle.classList.remove("is-dragging");
+      };
+      handle.setPointerCapture?.(event.pointerId);
+      handle.classList.add("is-dragging");
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", end);
+      handle.addEventListener("pointercancel", end);
     });
-    input.addEventListener("change", () => {
-      const n = input.valueAsNumber;
-      this.#setSituational(Number.isFinite(n) ? n : input.value);
-    });
-  }
-
-  #setSituational(value) {
-    const st = this.fcState;
-    st.situational = clampSituational(value);
-    const root = this.element;
-    if (!root) return;
-    const input = root.querySelector("[data-fc-situational]");
-    if (input) input.value = String(st.situational);
-    const dec = root.querySelector('[data-action="situationalStep"][data-step="-1"]');
-    const inc = root.querySelector('[data-action="situationalStep"][data-step="1"]');
-    if (dec) dec.disabled = st.situational <= SITUATIONAL_MIN;
-    if (inc) inc.disabled = st.situational >= SITUATIONAL_MAX;
   }
 
   #targetWidth() {
@@ -676,7 +766,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
    * When the stage itself changes (layout / Help phase / hero), in-flight visuals are
    * superseded and the stage is re-rendered immediately.
    */
-  async #refresh({ forceParts = [] } = {}) {
+  async #refresh({ forceParts = [], fresh = null } = {}) {
     const st = this.fcState;
     if (!this.session || this.#closed || st.disposed) return;
     let view = buildView(this.session, st);
@@ -693,6 +783,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       for (const partId of PART_IDS) this.#signatures[partId] = partSignature(partId, view);
       this.#mountedStageKey = stageKey;
       await this.render({ force: true, position: { width: this.#targetWidth() } });
+      this.#markPainted(st);
       // Catch up on anything that changed while the first render was in flight.
       if (this.rendered && !this.#closed) await this.#refresh();
       return;
@@ -712,23 +803,31 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     }
     if (parts.length) {
       const withStage = parts.includes("stage");
-      const inflight = withStage ? this.#captureInflightCards() : null;
+      const inflight = withStage ? this.#captureInflightCards(fresh) : null;
       await this.render({ parts });
       if (this.#closed || this.fcState !== st) return;
       if (withStage) {
         this.#mountedStageKey = stageKey;
         this.#restoreInflightCards(inflight);
+        this.#markPainted(st);
       }
     }
     this.#syncPosition();
   }
 
-  #captureInflightCards() {
+  /** Entrance animations already painted (per the render-time view) must not replay on later re-renders. */
+  #markPainted(st) {
+    for (const pid of this.#view?.landingIds ?? []) st.landing.delete(pid);
+  }
+
+  /** `fresh` is a participant just claimed for a visual: it gets a newly rendered card, not the old one. */
+  #captureInflightCards(fresh = null) {
     const st = this.fcState;
     const map = new Map();
     const root = this.element;
     if (!root || st.heroLock) return map;
     for (const pid of st.animating) {
+      if (pid === fresh) continue;
       const el = root.querySelector(`[data-fc-card="${cssEscape(pid)}"]`);
       if (el) map.set(pid, el);
     }
@@ -755,6 +854,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       const visual = st.lastVisual.get(pid);
       if (participantKey(current) !== null) st.revealed.set(pid, participantKey(current));
       else if (visual && visual.total !== null) st.revealed.set(pid, visual.key);
+      else continue;
+      st.landing.add(pid);
     }
   }
 
@@ -789,8 +890,8 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (firstSync) playSfx("open");
     else if (
       projected.mode === CHECK_MODES.HELP &&
-      HELP_PHASE_HELPERS.has(previousPhase) &&
-      HELP_PHASE_LEADER.has(projected.phase)
+      previousPhase === SESSION_PHASES.AWAITING_HELPERS &&
+      projected.phase === SESSION_PHASES.AWAITING_ROLLS
     ) {
       playSfx("helpLock");
     }
@@ -818,6 +919,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
         const currentKey = participantKey(this.#participant(p.id));
         if (currentKey === null) return;
         st.revealed.set(p.id, currentKey);
+        st.landing.add(p.id);
         this.#refresh().catch((err) => console.error(`${MODULE_ID} | popup refresh failed`, err));
       }, VISUAL_GRACE_MS);
       st.graceTimers.set(p.id, timer);
@@ -845,6 +947,12 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (st.seenVisuals.has(identity)) return true;
     st.seenVisuals.add(identity);
     if (st.seenVisuals.size > SEEN_VISUALS_MAX) st.seenVisuals.delete(st.seenVisuals.values().next().value);
+    // Opened after the roll (first sync already revealed it): show the settled result, never replay.
+    const current = this.#participant(evt.participantId);
+    const settledKey = participantKey(current);
+    if (evt.attemptId && current?.attemptId === evt.attemptId && settledKey && st.revealed.get(current.id) === settledKey) {
+      return true;
+    }
     try {
       await this.#runVisual(evt, st);
     } catch (err) {
@@ -857,7 +965,7 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     const pid = evt.participantId;
     const view = buildView(this.session, st);
     const isHero = view.layout === "hero" && view.heroId === pid;
-    const data = normalizeVisual(evt, { fallbackHelp: isHero && view.isHelpMode ? view.helpTotal : 0 });
+    const data = normalizeVisual(evt, { fallbackHelp: isHero && view.isHelpMode ? view.helpTotal : 0, session: this.session });
     const secret = Boolean(this.session.hiddenDc) && !isGM();
     const neutral = isHelper(this.#participant(pid)) ? secret : view.neutral;
     if (view.neutral) data.success = null;
@@ -888,34 +996,34 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
       return;
     }
 
-    st.revealed.delete(pid);
-    await this.#refresh({ forceParts: ["stage"] });
-    if (isStale()) return;
-
-    // The mounted stage must actually show this participant before animating it.
-    const stageEl = this.element?.querySelector("[data-fc-stage]");
-    const target = isHero
-      ? stageEl?.querySelector(`[data-fc-hero="${cssEscape(pid)}"]`)
-      : stageEl?.querySelector(`[data-fc-card="${cssEscape(pid)}"]`);
-    if (!target || (isHero && this.#view?.heroId !== pid)) {
-      this.#finishVisual(st, pid, data, token);
-      await this.#refresh({ forceParts: ["stage"] });
-      return;
-    }
-
+    // Claim the target before yielding to render, so concurrent refreshes treat it as in flight.
     st.animating.add(pid);
     if (isHero) st.heroLock = pid;
+    st.revealed.delete(pid);
     let completed = false;
     try {
+      await this.#refresh({ forceParts: ["stage"], fresh: pid });
+      if (isStale()) return;
+
+      // The mounted stage must actually show this participant before animating it.
+      const stageEl = this.element?.querySelector("[data-fc-stage]");
+      const target = isHero
+        ? stageEl?.querySelector(`[data-fc-hero="${cssEscape(pid)}"]`)
+        : stageEl?.querySelector(`[data-fc-card="${cssEscape(pid)}"]`);
+      if (!target || (isHero && this.#view?.heroId !== pid)) return;
+
       const ctx = { isStale, showCrit, signal: abort.signal };
       completed = isHero ? await this.#animateHero(target, data, ctx) : await this.#animateCard(target, data, ctx);
     } finally {
+      // Always settle from the authoritative snapshot, even if the animation or a render failed.
+      const owned = this.fcState === st && st.tokens.get(pid) === token;
       this.#finishVisual(st, pid, data, token);
+      if (owned && !this.#closed && !st.disposed) {
+        await this.#refresh({ forceParts: ["stage"] }).catch((err) => console.error(`${MODULE_ID} | popup refresh failed`, err));
+      }
     }
     if (!completed || isStale()) return;
 
-    await this.#refresh({ forceParts: ["stage"] });
-    if (isStale()) return;
     const card = isHero ? this.#view?.stage.hero : this.#view?.stage.cards.find((c) => c.id === pid);
     if (card?.revealed && card.cue) {
       const volume = isHero ? 0.7 : card.contribution !== null ? 0.4 : 0.45;
@@ -931,11 +1039,15 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (st.heroLock === pid) st.heroLock = null;
     const current = this.#participant(pid);
     if (participantKey(current) !== null) {
-      if (matchesVisual(current, data)) st.revealed.set(pid, participantKey(current));
+      if (matchesVisual(current, data)) {
+        st.revealed.set(pid, participantKey(current));
+        st.landing.add(pid);
+      }
       // A newer authoritative result landed mid-animation: give it its own reveal.
       else this.#scheduleReveals([current], false);
     } else if (data.total !== null) {
       st.revealed.set(pid, data.key);
+      st.landing.add(pid);
     }
   }
 
@@ -966,47 +1078,78 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     return !isStale();
   }
 
+  /**
+   * BG3 cadence: the die lands on its natural face, then each read-only modifier medal pulses
+   * in turn (rising ticks) while the die numeral counts up to the authoritative total.
+   */
   async #animateHero(heroEl, data, { isStale, showCrit, signal }) {
     const diceEl = heroEl.querySelector("[data-fc-dice]");
-    const stackEl = heroEl.querySelector("[data-fc-stack]");
     const verdictEl = heroEl.querySelector("[data-fc-verdict]");
+    const naturalEl = heroEl.querySelector("[data-fc-natural]");
     if (verdictEl) verdictEl.hidden = true;
-    stackEl?.querySelectorAll("[data-fc-step]").forEach((step) => step.classList.remove("is-visible", "is-pop"));
+    if (naturalEl) naturalEl.hidden = true;
+    heroEl.classList.add("is-rolling");
+    const medal = (key) => heroEl.querySelector(`[data-fc-medal="${key}"]`);
+    const reduced = prefersReducedMotion();
 
+    const modeMedal = medal("mode");
+    if (modeMedal) this.#pulse(modeMedal);
     playSfx("roll");
     if (!(await this.#rollDie(diceEl, data, { isStale, showCrit, signal, durationMs: 1100 }))) return false;
 
-    const steps = [
-      { key: "natural", text: String(data.take10 ? 10 : (data.natural ?? "?")) },
-      { key: "base", text: signed(data.base) },
-      data.help ? { key: "help", text: signed(data.help) } : null,
-      data.situational ? { key: "situational", text: signed(data.situational) } : null,
-      { key: "total", text: data.total === null ? "?" : String(data.total) },
-    ].filter(Boolean);
-
-    if (prefersReducedMotion()) {
-      for (const step of steps) this.#showStep(stackEl, step, false);
-      playSfx("tick", { stepIndex: steps.length - 1 });
-      return !isStale();
+    let running = data.take10 ? 10 : (data.natural ?? 0);
+    if (naturalEl) {
+      const value = naturalEl.querySelector("[data-fc-natural-value]");
+      const label = naturalEl.querySelector("[data-fc-natural-label]");
+      if (label) label.textContent = L(data.take10 ? "FATECAST.Popup.RollMode.Take10" : "FATECAST.Popup.Medal.Natural");
+      if (value) value.textContent = data.take10 ? "" : String(data.natural ?? "?");
+      naturalEl.hidden = false;
     }
+    playSfx("tick", { stepIndex: 0 });
+    if (!reduced) await delay(STEP_DELAY_MS, signal);
+
+    const steps = [
+      { key: "base", value: data.base },
+      { key: "help", value: data.help },
+      { key: "situational", value: data.situational },
+    ].filter((step) => step.key === "base" || step.value);
+
     for (const [index, step] of steps.entries()) {
       if (isStale()) return false;
-      this.#showStep(stackEl, step, true);
-      playSfx("tick", { stepIndex: index });
-      await delay(STEP_DELAY_MS, signal);
+      const el = medal(step.key);
+      if (el) this.#pulse(el);
+      playSfx("tick", { stepIndex: index + 1 });
+      const target = running + (step.value ?? 0);
+      if (reduced) setNativeD20Value(diceEl, target);
+      else await this.#countUp(diceEl, running, target, signal);
+      running = target;
+      if (!reduced) await delay(STEP_DELAY_MS / 2, signal);
     }
+    if (isStale()) return false;
+    // The authoritative total always wins over the local sum.
+    if (data.total !== null) setNativeD20Value(diceEl, data.total, { pop: true });
+    heroEl.classList.remove("is-rolling");
     return !isStale();
   }
 
-  #showStep(stackEl, { key, text }, pop) {
-    const el = stackEl?.querySelector(`[data-fc-step="${key}"]`);
-    if (!el) return;
-    const value = el.querySelector("[data-fc-step-value]");
-    if (value) value.textContent = text;
-    el.classList.remove("is-pop");
+  #pulse(el) {
+    el.classList.remove("is-pulse");
     void el.offsetWidth;
-    el.classList.add("is-visible");
-    if (pop) el.classList.add("is-pop");
+    el.classList.add("is-pulse", "is-lit");
+  }
+
+  async #countUp(diceEl, from, to, signal) {
+    const distance = Math.abs(to - from);
+    if (!distance) {
+      setNativeD20Value(diceEl, to, { pop: true });
+      return;
+    }
+    const frames = Math.min(distance, 10);
+    for (let i = 1; i <= frames; i++) {
+      if (signal?.aborted) return;
+      setNativeD20Value(diceEl, Math.round(from + ((to - from) * i) / frames), { pop: i === frames });
+      await delay(COUNT_UP_MS / frames, signal);
+    }
   }
 
   async #animateCard(cardEl, data, { isStale, showCrit, signal }) {
@@ -1030,21 +1173,15 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     const st = this.fcState;
     if (this.#closed || st.disposed) return;
     const participant = this.#participant(participantId);
-    if (!participant || !canUserRoll(participant) || st.submitting || st.animating.has(participantId)) return;
+    if (!participant || !canUserRoll(participant, this.session) || st.submitting || st.animating.has(participantId)) return;
     unlockAudio();
     // Locked until the authoritative snapshot/visual resolves it, or the request is rejected.
     st.submitting = participantId;
     await this.#refresh();
     let failure = null;
     try {
-      const response = await requestRoll({
-        sessionId: st.sessionId,
-        participantId,
-        attemptId: foundry.utils.randomID(),
-        situational: clampSituational(st.situational),
-        rollMode: ROLL_MODE_KEYS.has(st.rollMode) ? st.rollMode : "normal",
-        take10: st.rollMode === "take10",
-      });
+      // Intent only: bonus and roll mode are GM-defined on the session and enforced by the GM.
+      const response = await requestRoll({ sessionId: st.sessionId, participantId, attemptId: foundry.utils.randomID() });
       if (response && response.ok === false) failure = response.error ?? "rejected";
     } catch (err) {
       failure = err;
@@ -1077,7 +1214,12 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     const button = target && "disabled" in target ? target : null;
     if (button) button.disabled = true;
     try {
-      const response = await gmAction({ sessionId: st.sessionId, action, participantId: participantId || undefined });
+      const response = await gmAction({
+        sessionId: st.sessionId,
+        action,
+        participantId: participantId || undefined,
+        ...(action === "rollFor" ? { attemptId: foundry.utils.randomID() } : {}),
+      });
       if (response && response.ok === false) {
         console.warn(`${MODULE_ID} | GM action "${action}" rejected`, response.error ?? response);
         ui.notifications?.warn(L("FATECAST.Popup.Errors.ActionFailed"));
@@ -1096,33 +1238,15 @@ export class FatecastRollPopup extends HandlebarsApplicationMixin(ApplicationV2)
     if (participantId) await this.submitRoll(participantId);
   }
 
-  static #onSituationalStep(event, target) {
-    const step = Number.parseInt(target?.dataset?.step, 10) || 0;
-    const amount = event?.shiftKey ? step * 5 : step;
-    this.#setSituational(this.fcState.situational + amount);
-  }
-
-  static #onSetRollMode(event, target) {
-    const mode = target?.dataset?.mode;
-    if (!ROLL_MODE_KEYS.has(mode)) return;
-    this.fcState.rollMode = mode;
-    const root = this.element;
-    root?.querySelectorAll('[data-action="setRollMode"]').forEach((pill) => {
-      const active = pill.dataset.mode === mode;
-      pill.classList.toggle("is-active", active);
-      pill.setAttribute("aria-pressed", String(active));
-    });
-    const label = root?.querySelector("[data-fc-cta-label]");
-    if (label && !this.fcState.submitting) {
-      label.textContent = L(mode === "take10" ? "FATECAST.Popup.Take10Action" : "FATECAST.Popup.Roll");
-    }
-  }
-
   static async #onToggleMinimize() {
     this.fcState.minimized = !this.fcState.minimized;
     this.element?.classList.toggle("is-minimized", this.fcState.minimized);
     await this.#refresh();
     this.#syncPosition();
+  }
+
+  static async #onCloseLocal() {
+    await this.close();
   }
 
   static async #onGmSkip(event, target) {
@@ -1181,22 +1305,28 @@ async function closeInternal(sessionId = null) {
  * Applies an audience-projected session (output of `projectSessionForAudience`) to the popup,
  * opening it for new sessions and re-rendering only the parts that changed.
  */
-export function syncPopupSession(projectedSession) {
+export function syncPopupSession(projectedSession, eventType = null) {
   return enqueue(async () => {
     const projected = projectedSession;
     if (!projected?.sessionId) return;
-    if (CLOSED_PHASES.has(projected.phase)) return closeInternal(projected.sessionId);
-    if (projected.delivery === "chat") return;
+    if (popup?.isClosed) popup = null;
+    // Closed / superseded / cancelled sessions (or a terminal event) end this session's popup.
+    if (isTerminalSession(projected) || TERMINAL_EVENTS.has(eventType)) return closeInternal(projected.sessionId);
+    // Another delivery mode (e.g. Chat) replaces whatever popup is still mounted.
+    if (projected.delivery !== DELIVERY_MODES.POPUP) return closeInternal();
+    // A newer session supersedes the mounted popup: close it instead of reusing its window.
+    if (popup && popup.sessionId && popup.sessionId !== projected.sessionId) await closeInternal();
 
     let minimized = false;
     if (!popup || popup.sessionId !== projected.sessionId) {
       if (dismissedSessionId === projected.sessionId) {
-        const ownsPending = (projected.participants ?? []).some((p) => isPending(p) && ownsParticipant(p));
+        const ownsPending = (projected.participants ?? []).some(
+          (p) => isPending(p) && isParticipantRollable(projected, p) && ownsParticipant(p),
+        );
         if (!ownsPending) return;
         minimized = true;
       }
     }
-    if (popup?.isClosed) popup = null;
     if (!popup) {
       ensureStylesheet();
       popup = new FatecastRollPopup();

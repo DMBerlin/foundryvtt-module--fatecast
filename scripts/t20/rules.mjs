@@ -236,6 +236,13 @@ export function projectSessionForAudience(session, { isGM = false } = {}) {
     skillKey: session.skillKey ?? null,
     attributeKey: session.attributeKey ?? null,
     hiddenDc: Boolean(session.hiddenDc),
+    // GM-defined roll parameters are public: players see them as read-only badges.
+    situationalBonus: Number.isFinite(session.situationalBonus) ? session.situationalBonus : 0,
+    rollMode: session.rollMode ?? "normal",
+    // Lifecycle flags are public: every audience must see a closed/superseded check as terminal.
+    closed: Boolean(session.closed),
+    cancelled: Boolean(session.cancelled),
+    superseded: Boolean(session.superseded),
     participants,
   };
 

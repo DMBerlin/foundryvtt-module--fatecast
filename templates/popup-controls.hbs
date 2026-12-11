@@ -1,28 +1,3 @@
 <section class="fc-controls">
-  {{#if showRoll}}
-  <div class="fc-controls__row">
-    <div class="fc-stepper" role="group" aria-labelledby="{{inputId}}-label">
-      <label class="fc-stepper__label" id="{{inputId}}-label" for="{{inputId}}">{{localize "FATECAST.Popup.Situational.Label"}}</label>
-      <button type="button" class="fc-stepper__btn" data-action="situationalStep" data-step="-1"
-              title="{{localize "FATECAST.Popup.Situational.Hint"}}" aria-label="{{localize "FATECAST.Popup.Situational.Decrease"}}" {{#if atMin}}disabled{{/if}}>−</button>
-      <input class="fc-stepper__input" id="{{inputId}}" type="number" inputmode="numeric" step="1"
-             min="{{min}}" max="{{max}}" value="{{situational}}" data-fc-situational>
-      <button type="button" class="fc-stepper__btn" data-action="situationalStep" data-step="1"
-              title="{{localize "FATECAST.Popup.Situational.Hint"}}" aria-label="{{localize "FATECAST.Popup.Situational.Increase"}}" {{#if atMax}}disabled{{/if}}>+</button>
-    </div>
-    <div class="fc-modes" role="group" aria-label="{{localize "FATECAST.Popup.RollMode.Label"}}">
-      {{#each modes}}
-      <button type="button" class="fc-mode-pill {{#if active}}is-active{{/if}}" data-action="setRollMode" data-mode="{{key}}"
-              aria-pressed="{{#if active}}true{{else}}false{{/if}}">{{label}}</button>
-      {{/each}}
-    </div>
-  </div>
-  <button type="button" class="fc-cta {{#if busy}}is-busy{{/if}}" data-action="roll" data-participant-id="{{focusId}}" {{#if disabled}}disabled{{/if}}>
-    <i class="fa-solid fa-dice-d20" aria-hidden="true"></i>
-    <span data-fc-cta-label>{{ctaLabel}}</span>
-    {{#if focusName}}<span class="fc-cta__target">{{focusName}}</span>{{/if}}
-  </button>
-  {{else}}
-  <p class="fc-controls__waiting">{{waitingText}}</p>
-  {{/if}}
+  <p class="fc-controls__status {{#if yourTurn}}is-your-turn{{/if}}" role="status" aria-live="polite">{{waitingText}}</p>
 </section>

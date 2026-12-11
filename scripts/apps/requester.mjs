@@ -1,5 +1,12 @@
 import { startSession } from "../socket.mjs";
 import {
+  SESSION_ROLL_MODES,
+  SITUATIONAL_BONUS_MAX,
+  SITUATIONAL_BONUS_MIN,
+  normalizeSessionRollMode,
+  normalizeSessionSituationalBonus,
+} from "../session.mjs";
+import {
   getSelectableTargets,
   listAttributeChoices,
   listSkillChoices,
@@ -40,6 +47,13 @@ const CRITERION_LABELS = Object.freeze({
   [GROUP_CRITERIA.INDIVIDUAL]: "FATECAST.Requester.Criteria.Individual",
   [GROUP_CRITERIA.MAJORITY]: "FATECAST.Requester.Criteria.Majority",
   [GROUP_CRITERIA.ALL]: "FATECAST.Requester.Criteria.All",
+});
+
+const ROLL_MODE_LABELS = Object.freeze({
+  [SESSION_ROLL_MODES.NORMAL]: "FATECAST.Popup.RollMode.Normal",
+  [SESSION_ROLL_MODES.KEEP_HIGHEST]: "FATECAST.Popup.RollMode.Advantage",
+  [SESSION_ROLL_MODES.KEEP_LOWEST]: "FATECAST.Popup.RollMode.Disadvantage",
+  [SESSION_ROLL_MODES.TAKE10]: "FATECAST.Popup.RollMode.Take10",
 });
 
 const SKILL_GROUPS = Object.freeze([
@@ -122,6 +136,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       pickAttribute: FatecastRequesterApp._onPickAttribute,
       setDc: FatecastRequesterApp._onSetDc,
       clearDc: FatecastRequesterApp._onClearDc,
+      stepSituational: FatecastRequesterApp._onStepSituational,
+      setRollMode: FatecastRequesterApp._onSetRollMode,
       setDelivery: FatecastRequesterApp._onSetDelivery,
       selectAllPCs: FatecastRequesterApp._onSelectAllPCs,
       selectCanvasTokens: FatecastRequesterApp._onSelectCanvasTokens,
@@ -154,7 +170,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       dc: null,
       dcInvalid: false,
       hiddenDc: false,
-      allowTake10: false,
+      situationalBonus: 0,
+      rollMode: SESSION_ROLL_MODES.NORMAL,
       groupCriterion: GROUP_CRITERIA.INDIVIDUAL,
       skillFilter: "",
       selectedIds: new Set(),
@@ -200,7 +217,9 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       s.dcInvalid = invalid;
     }
     if ("hiddenDc" in prefill) s.hiddenDc = Boolean(prefill.hiddenDc);
-    if ("allowTake10" in prefill) s.allowTake10 = Boolean(prefill.allowTake10);
+    if ("situationalBonus" in prefill) s.situationalBonus = normalizeSessionSituationalBonus(prefill.situationalBonus);
+    if ("rollMode" in prefill) s.rollMode = normalizeSessionRollMode(prefill.rollMode);
+    else if (prefill.take10 === true) s.rollMode = SESSION_ROLL_MODES.TAKE10;
 
     const resistance = prefill.resistance ?? (prefill.checkType === "resistance" ? prefill.skillKey : null);
     if (resistance) {
@@ -494,7 +513,17 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     context.dcMax = DC_MAX;
     context.dcPresets = T20_DC_PRESETS.map((value) => ({ value, active: s.dc === value }));
     context.hiddenDc = s.hiddenDc;
-    context.allowTake10 = s.allowTake10;
+    context.situationalBonus = s.situationalBonus;
+    context.bonusMin = SITUATIONAL_BONUS_MIN;
+    context.bonusMax = SITUATIONAL_BONUS_MAX;
+    context.bonusNegative = s.situationalBonus < 0;
+    context.bonusAtMin = s.situationalBonus <= SITUATIONAL_BONUS_MIN;
+    context.bonusAtMax = s.situationalBonus >= SITUATIONAL_BONUS_MAX;
+    context.rollModes = Object.values(SESSION_ROLL_MODES).map((value) => ({
+      value,
+      label: ROLL_MODE_LABELS[value],
+      active: s.rollMode === value,
+    }));
     context.isGroup = s.mode === CHECK_MODES.GROUP;
     context.criteria = Object.values(GROUP_CRITERIA).map((value) => ({
       value,
@@ -637,7 +666,25 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
         this.#formState.skillFilter = el.value;
         this.#applySkillFilter();
         break;
+      case "situationalBonus":
+        // Keep typing intact; the value is normalized on change.
+        if (el.value.trim() !== "" && !el.validity?.badInput) this.#setSituational(el.value, { syncInput: false });
+        break;
     }
+  }
+
+  #setSituational(value, { syncInput = true } = {}) {
+    const s = this.#formState;
+    s.situationalBonus = normalizeSessionSituationalBonus(value);
+    const root = this.element;
+    if (!root) return;
+    const input = root.querySelector("[data-field='situationalBonus']");
+    if (input && syncInput) input.value = String(s.situationalBonus);
+    input?.classList.toggle("is-negative", s.situationalBonus < 0);
+    const dec = root.querySelector("[data-action='stepSituational'][data-step='-1']");
+    const inc = root.querySelector("[data-action='stepSituational'][data-step='1']");
+    if (dec) dec.disabled = s.situationalBonus <= SITUATIONAL_BONUS_MIN;
+    if (inc) inc.disabled = s.situationalBonus >= SITUATIONAL_BONUS_MAX;
   }
 
   #onChangeField(event) {
@@ -653,8 +700,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       case "hiddenDc":
         s.hiddenDc = el.checked;
         break;
-      case "allowTake10":
-        s.allowTake10 = el.checked;
+      case "situationalBonus":
+        this.#setSituational(el.validity?.badInput ? 0 : el.value);
         break;
       case "groupCriterion":
         if (Object.values(GROUP_CRITERIA).includes(el.value)) s.groupCriterion = el.value;
@@ -736,6 +783,20 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
     this.#renderParts("rules", "footer");
   }
 
+  static _onStepSituational(event, target) {
+    const raw = target.dataset.step;
+    if (raw === "reset") return this.#setSituational(0);
+    const step = Number.parseInt(raw, 10) || 0;
+    this.#setSituational(this.#formState.situationalBonus + (event?.shiftKey ? step * 5 : step));
+  }
+
+  static _onSetRollMode(_event, target) {
+    const mode = normalizeSessionRollMode(target.dataset.rollMode);
+    if (mode === this.#formState.rollMode) return;
+    this.#formState.rollMode = mode;
+    this.#renderParts("rules");
+  }
+
   static _onSetDelivery(_event, target) {
     const delivery = target.dataset.delivery;
     if (!Object.values(DELIVERY_MODES).includes(delivery)) return;
@@ -807,7 +868,8 @@ export class FatecastRequesterApp extends HandlebarsApplicationMixin(Application
       attributeKey: this.#effectiveAttributeKey(),
       dc: s.dc,
       hiddenDc: s.hiddenDc,
-      allowTake10: s.allowTake10,
+      situationalBonus: normalizeSessionSituationalBonus(s.situationalBonus),
+      rollMode: normalizeSessionRollMode(s.rollMode),
       groupCriterion: s.mode === CHECK_MODES.GROUP ? s.groupCriterion : GROUP_CRITERIA.INDIVIDUAL,
       participants,
     };

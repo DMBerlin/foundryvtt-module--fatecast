@@ -1,10 +1,13 @@
-<section class="fatecast-chat-card fc-state-{{#if isActive}}active{{else if isCancelled}}cancelled{{else}}completed{{/if}}" data-session-id="{{sessionId}}" data-allow-take10="{{allowTake10}}" data-hidden-dc="{{hiddenDc}}">
+<section class="fatecast-chat-card fc-state-{{state}}" data-session-id="{{sessionId}}" data-hidden-dc="{{hiddenDc}}">
   <header class="fc-card-header">
     <h3 class="fc-card-title">{{title}}</h3>
     <div class="fc-card-meta">
       {{#if checkLabel}}<span class="fc-card-check"><i class="fa-solid fa-dice-d20" inert></i> {{checkLabel}}</span>{{/if}}
       {{#if modeLabel}}<span class="fc-badge fc-badge--mode">{{localize modeLabel}}</span>{{/if}}
       <span class="fc-badge fc-badge--dc fc-dc-{{dcBadge.css}}">{{dcBadge.text}}</span>
+      {{#each modifierBadges}}
+      <span class="fc-badge fc-badge--modifier fc-badge--{{css}}">{{label}}{{#if value}} {{value}}{{/if}}</span>
+      {{/each}}
     </div>
     {{#if hiddenDc}}<p class="fc-gm-only fc-gm-hint" hidden><i class="fa-solid fa-eye-slash" inert></i> {{localize "FATECAST.Chat.DC.HiddenGMHint"}}</p>{{/if}}
   </header>
@@ -16,30 +19,24 @@
         <img class="fc-row-img" src="{{img}}" alt="" loading="lazy">
         <span class="fc-row-name">{{name}}</span>
         {{#if roleLabel}}<span class="fc-badge fc-badge--role">{{localize roleLabel}}</span>{{/if}}
+        {{#if modifierText}}<span class="fc-badge fc-badge--sheet" data-tooltip="{{localize "FATECAST.Popup.Badge.Modifier"}}">{{modifierText}}</span>{{/if}}
+        {{#if helpText}}<span class="fc-badge fc-badge--help">{{localize "FATECAST.Popup.Medal.Help"}} {{helpText}}</span>{{/if}}
         <span class="fc-row-result">
           {{#if isRolled}}
           <span class="fc-total {{#if isNat20}}is-nat20{{/if}}{{#if isNat1}} is-nat1{{/if}}" {{#if natural}}data-tooltip="{{localize "FATECAST.Chat.Natural"}}: {{natural}}"{{/if}}>{{total}}</span>
           {{#if verdict}}<span class="fc-verdict fc-verdict--{{verdict.css}}">{{localize verdict.label}}</span>{{/if}}
           {{else if isSkipped}}
           <span class="fc-status fc-status--skipped">{{localize "FATECAST.Chat.Status.Skipped"}}</span>
+          {{else if awaitingHelpers}}
+          <span class="fc-status fc-status--pending">{{localize "FATECAST.Chat.Status.WaitingHelpers"}}</span>
           {{else if isPending}}
           <span class="fc-status fc-status--pending">{{localize "FATECAST.Chat.Status.Pending"}}</span>
           {{/if}}
         </span>
       </div>
-      {{#if canRoll}}
+      {{#if showControls}}
       <div class="fc-roll-controls">
-        <label class="fc-bonus" data-tooltip="{{localize "FATECAST.Chat.Controls.BonusHint"}}">
-          <span>{{localize "FATECAST.Chat.Controls.Bonus"}}</span>
-          <input type="number" name="situationalBonus" value="0" min="-30" max="30" step="1">
-        </label>
-        <select name="rollMode" aria-label="{{localize "FATECAST.Chat.Controls.RollMode"}}">
-          <option value="normal" selected>{{localize "FATECAST.Chat.RollMode.Normal"}}</option>
-          <option value="kh">{{localize "FATECAST.Chat.RollMode.Advantage"}}</option>
-          <option value="kl">{{localize "FATECAST.Chat.RollMode.Disadvantage"}}</option>
-          {{#if ../allowTake10}}<option value="take10">{{localize "FATECAST.Chat.RollMode.Take10"}}</option>{{/if}}
-        </select>
-        <button type="button" class="fc-btn fc-btn--roll" data-fc-action="roll"><i class="fa-solid fa-dice-d20" inert></i> {{localize "FATECAST.Chat.Controls.Roll"}}</button>
+        <button type="button" class="fc-btn fc-btn--roll" data-fc-action="roll"><i class="fa-solid {{../rollIcon}}" inert></i> {{localize ../rollLabel}}</button>
         <div class="fc-gm-only fc-gm-actions" hidden>
           <button type="button" class="fc-btn fc-btn--ghost" data-fc-action="rollFor"><i class="fa-solid fa-user-secret" inert></i> {{localize "FATECAST.Chat.Controls.RollFor"}}</button>
           <button type="button" class="fc-btn fc-btn--ghost" data-fc-action="skip"><i class="fa-solid fa-forward" inert></i> {{localize "FATECAST.Chat.Controls.Skip"}}</button>
@@ -65,8 +62,12 @@
     <button type="button" class="fc-gm-only fc-btn fc-btn--danger" data-fc-action="cancel" hidden><i class="fa-solid fa-ban" inert></i> {{localize "FATECAST.Chat.Controls.Cancel"}}</button>
     {{else if isCancelled}}
     <span class="fc-banner fc-banner--cancelled">{{localize "FATECAST.Chat.Status.Cancelled"}}</span>
+    {{else if isSuperseded}}
+    <span class="fc-banner fc-banner--closed">{{localize "FATECAST.Chat.Status.Superseded"}}</span>
+    {{else if isClosed}}
+    <span class="fc-banner fc-banner--closed">{{localize "FATECAST.Chat.Status.Closed"}}</span>
     {{else}}
-    <span class="fc-banner fc-banner--completed">{{localize "FATECAST.Chat.Status.Completed"}}</span>
+    <span class="fc-banner fc-banner--{{completedBannerCss}}">{{localize "FATECAST.Chat.Status.Completed"}}</span>
     {{/if}}
   </footer>
 </section>

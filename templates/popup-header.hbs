@@ -1,13 +1,37 @@
 <header class="fc-header {{#if minimized}}is-minimized{{/if}}">
-  <span class="fc-header__sigil" aria-hidden="true"><i class="fa-solid fa-dice-d20"></i></span>
-  <div class="fc-header__titles">
-    <span class="fc-header__mode">{{modeLabel}}{{#if phaseLabel}} · {{phaseLabel}}{{/if}}</span>
-    <h2 class="fc-header__title">{{title}}</h2>
+  <div class="fc-chrome" data-fc-drag>
+    <span class="fc-chrome__sigil" aria-hidden="true"><i class="fa-solid fa-dice-d20"></i></span>
+    <span class="fc-chrome__mode">{{modeLabel}}{{#if phaseLabel}} · {{phaseLabel}}{{/if}}</span>
+    {{#if minimized}}<span class="fc-chrome__title">{{title}}</span>{{/if}}
+    <span class="fc-chrome__progress" title="{{localize "FATECAST.Popup.ProgressLabel"}}">{{progressText}}</span>
+    <button type="button" class="fc-icon-btn fc-chrome__btn" data-action="toggleMinimize"
+            title="{{toggleLabel}}" aria-label="{{toggleLabel}}" aria-expanded="{{#if minimized}}false{{else}}true{{/if}}">
+      <i class="fa-solid {{toggleIcon}}" aria-hidden="true"></i>
+    </button>
+    <button type="button" class="fc-icon-btn fc-chrome__btn" data-action="closeLocal" title="{{closeLabel}}" aria-label="{{closeLabel}}">
+      <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+    </button>
   </div>
-  <span class="fc-header__progress" title="{{localize "FATECAST.Popup.ProgressLabel"}}">{{progressText}}</span>
-  <button type="button" class="fc-icon-btn fc-header__toggle" data-action="toggleMinimize"
-          title="{{toggleLabel}}" aria-label="{{toggleLabel}}" aria-expanded="{{#if minimized}}false{{else}}true{{/if}}">
-    <i class="fa-solid {{toggleIcon}}" aria-hidden="true"></i>
-    {{#if minimized}}<span class="fc-header__restore">{{localize "FATECAST.Popup.Restore"}}</span>{{/if}}
-  </button>
+
+  {{#unless minimized}}
+  <div class="fc-title-block">
+    {{#if portrait}}
+    <div class="fc-identity">
+      <span class="fc-identity__portrait"><img src="{{portrait.img}}" alt=""></span>
+      <span class="fc-identity__name">{{portrait.name}}</span>
+    </div>
+    {{/if}}
+    <h2 class="fc-title">{{title}}</h2>
+    {{#if checkLabel}}<p class="fc-subtitle">{{checkLabel}}</p>{{/if}}
+    <div class="fc-flourish" aria-hidden="true"><span></span><i class="fa-solid fa-diamond"></i><span></span></div>
+    <div class="fc-dc fc-dc--{{dcBadge.kind}}">
+      {{#if dcBadge.open}}
+      <span class="fc-dc__open">{{dcBadge.value}}</span>
+      {{else}}
+      <span class="fc-dc__label">{{dcBadge.label}}</span>
+      <span class="fc-dc__value">{{#if dcBadge.sealed}}<i class="fa-solid fa-lock" aria-hidden="true"></i> {{/if}}{{dcBadge.value}}</span>
+      {{/if}}
+    </div>
+  </div>
+  {{/unless}}
 </header>

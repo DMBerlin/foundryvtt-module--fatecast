@@ -1,12 +1,26 @@
 import { gmAction, requestRoll } from "./socket.mjs";
-import { CHECK_MODES, DELIVERY_MODES, GROUP_CRITERIA, MODULE_ID, SETTINGS } from "./constants.mjs";
+import {
+  CHECK_MODES,
+  DELIVERY_MODES,
+  GROUP_CRITERIA,
+  MODULE_ID,
+  PARTICIPANT_ROLES,
+  PARTICIPANT_STATUS,
+  SESSION_PHASES,
+  SETTINGS,
+} from "./constants.mjs";
+import { isParticipantRollable } from "./session.mjs";
 import { projectSessionForAudience } from "./t20/rules.mjs";
 
 const TEMPLATE = `modules/${MODULE_ID}/templates/chat-card.hbs`;
 const CARD_TYPE = "sessionCard";
-const BONUS_MIN = -30;
-const BONUS_MAX = 30;
-const ROLL_MODES = Object.freeze(["normal", "kh", "kl", "take10"]);
+
+/** Read-only labels for the GM-defined roll mode (players never pick it). */
+const ROLL_MODE_LABELS = Object.freeze({
+  kh: "FATECAST.Popup.RollMode.Advantage",
+  kl: "FATECAST.Popup.RollMode.Disadvantage",
+  take10: "FATECAST.Popup.RollMode.Take10",
+});
 
 const MODE_LABELS = Object.freeze({
   [CHECK_MODES.INDIVIDUAL]: "FATECAST.Modes.Individual",
@@ -27,10 +41,8 @@ const ROLE_LABELS = Object.freeze({
   helper: "FATECAST.Chat.Role.Helper",
 });
 
-const CANCELLED = new Set(["cancelled", "canceled", "aborted"]);
-const COMPLETED = new Set(["completed", "complete", "resolved", "done", "finished", "closed"]);
-/** Neutral lifecycle phases that may be persisted publicly; anything else is dropped. */
-const PUBLIC_PHASES = new Set(["active", "helpers", "leader", "completed", "cancelled"]);
+/** Authoritative lifecycle phases (never verdicts) may be persisted publicly; anything else is dropped. */
+const PUBLIC_PHASES = new Set(Object.values(SESSION_PHASES));
 const CANCEL_LOCK = "__cancel__";
 
 /** sessionId -> ChatMessage id */
@@ -39,8 +51,6 @@ const messageIndex = new Map();
 const cardQueues = new Map();
 /** In-flight action locks keyed by `sessionId:participantId` (or `sessionId:__cancel__`). */
 const inFlight = new Set();
-/** Unsent row inputs keyed by `sessionId:participantId`, restored across card rerenders. */
-const rowDrafts = new Map();
 /** Rendered card element -> verified { sessionId, messageId }. */
 const cardMeta = new WeakMap();
 let hooksRegistered = false;
@@ -49,11 +59,8 @@ let hooksRegistered = false;
 /*  Helpers                                     */
 /* -------------------------------------------- */
 
-export function clampSituationalBonus(value) {
-  const n = Math.trunc(Number(value));
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(BONUS_MIN, Math.min(BONUS_MAX, n));
-}
+const finiteOrNull = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+const signed = (n) => (n >= 0 ? `+${n}` : `${n}`);
 
 function localizeConfigLabel(entry, fallback) {
   const raw = typeof entry === "string" ? entry : entry?.label;
@@ -81,9 +88,7 @@ function isAuthoritativeGM() {
 }
 
 function sanitizePhase(value) {
-  const phase = String(value ?? "").toLowerCase();
-  if (CANCELLED.has(phase)) return "cancelled";
-  if (COMPLETED.has(phase)) return "completed";
+  const phase = String(value ?? "");
   return PUBLIC_PHASES.has(phase) ? phase : null;
 }
 
@@ -99,19 +104,18 @@ function verifiedSessionId(message) {
 }
 
 function participantState(p) {
-  const status = String(p.status ?? "").toLowerCase();
-  if (status === "skipped") return "skipped";
+  if (p.status === PARTICIPANT_STATUS.SKIPPED) return "skipped";
   if (p.total !== null && p.total !== undefined) return "rolled";
-  if (CANCELLED.has(status)) return "cancelled";
   return "pending";
 }
 
+/** Card lifecycle: anything other than "active" is terminal and renders no controls. */
 function sessionState(session, participants) {
-  const phase = String(session.phase ?? "").toLowerCase();
-  const status = String(session.status ?? "").toLowerCase();
-  if (CANCELLED.has(phase) || CANCELLED.has(status) || session.cancelled) return "cancelled";
-  if (COMPLETED.has(phase) || COMPLETED.has(status) || session.completed) return "completed";
+  if (session.cancelled || session.phase === SESSION_PHASES.CANCELLED) return "cancelled";
+  if (session.phase === SESSION_PHASES.RESOLVED) return "completed";
   if (participants.length && participants.every((p) => p.state !== "pending")) return "completed";
+  if (session.superseded) return "superseded";
+  if (session.closed) return "closed";
   return "active";
 }
 
@@ -140,17 +144,24 @@ function buildPublicView(gmSession) {
   const rawById = new Map((gmSession.participants ?? []).map((p) => [p.id, p]));
   // Non-secret presentation fields that the rules projection does not carry.
   projected.checkType = gmSession.checkType ?? (gmSession.skillKey ? "skill" : "attribute");
-  projected.allowTake10 = Boolean(gmSession.allowTake10);
   projected.groupCriterion = gmSession.groupCriterion ?? GROUP_CRITERIA.INDIVIDUAL;
-  // Only lifecycle values are forwarded; any other status string could carry a verdict.
-  const lifecycle = String(gmSession.status ?? gmSession.phase ?? "").toLowerCase();
-  projected.status = CANCELLED.has(lifecycle) ? "cancelled" : COMPLETED.has(lifecycle) ? "completed" : null;
-  projected.phase = sanitizePhase(projected.phase ?? gmSession.phase);
+  // Only authoritative lifecycle values are forwarded; any other string could carry a verdict.
+  projected.phase = sanitizePhase(gmSession.phase);
   projected.cancelled = Boolean(gmSession.cancelled);
-  projected.completed = Boolean(gmSession.completed);
+  projected.closed = Boolean(gmSession.closed);
+  projected.superseded = Boolean(gmSession.superseded);
   projected.participants = projected.participants.map((p) => {
     const raw = rawById.get(p.id) ?? {};
-    return { ...p, tokenUuid: raw.tokenUuid ?? null, img: raw.img ?? null };
+    const isLeader = gmSession.mode === CHECK_MODES.HELP && raw.role === "leader";
+    return {
+      ...p,
+      tokenUuid: raw.tokenUuid ?? null,
+      img: raw.img ?? null,
+      baseModifier: finiteOrNull(raw.baseModifier),
+      // Before the leader rolls, show the help bonus accumulated so far.
+      helpBonusApplied: finiteOrNull(raw.helpBonusApplied) ?? (isLeader ? finiteOrNull(gmSession.helpBonusTotal) : null),
+      take10: Boolean(raw.take10),
+    };
   });
   return projected;
 }
@@ -167,13 +178,26 @@ function buildCardContext(view) {
       isRolled: state === "rolled",
       roleLabel: ROLE_LABELS[p.role] ?? null,
       img: p.img || "icons/svg/mystery-man.svg",
+      modifierText: p.baseModifier === null || p.baseModifier === undefined ? null : signed(p.baseModifier),
+      helpText: p.helpBonusApplied ? signed(p.helpBonusApplied) : null,
     };
+    // Hidden DC: no natural-20/1 styling either, so the public card stays visually neutral.
+    if (hiddenDc) {
+      row.isNat20 = false;
+      row.isNat1 = false;
+    }
     row.verdict = verdictFor(row, hiddenDc);
     return row;
   });
   const state = sessionState(view, participants);
   const isActive = state === "active";
-  for (const p of participants) p.canRoll = isActive && p.isPending;
+  const awaitingHelpers = view.mode === CHECK_MODES.HELP && view.phase === SESSION_PHASES.AWAITING_HELPERS;
+  for (const p of participants) {
+    p.showControls = isActive && p.isPending;
+    // The authoritative phase decides who may act (Help: helpers first, then the leader).
+    p.canRoll = p.showControls && isParticipantRollable(view, p);
+    p.awaitingHelpers = p.showControls && awaitingHelpers && p.role === PARTICIPANT_ROLES.LEADER;
+  }
 
   let dcBadge;
   if (hiddenDc) dcBadge = { text: game.i18n.localize("FATECAST.Chat.DC.Hidden"), css: "hidden" };
@@ -197,6 +221,20 @@ function buildCardContext(view) {
     };
   }
 
+  const situationalBonus = Number.isFinite(view.situationalBonus) ? view.situationalBonus : 0;
+  const isTake10 = view.rollMode === "take10";
+  const modifierBadges = [];
+  if (situationalBonus) {
+    modifierBadges.push({
+      css: situationalBonus > 0 ? "bonus" : "penalty",
+      label: game.i18n.localize(situationalBonus > 0 ? "FATECAST.Popup.Medal.Bonus" : "FATECAST.Popup.Medal.Penalty"),
+      value: signed(situationalBonus),
+    });
+  }
+  if (ROLL_MODE_LABELS[view.rollMode]) {
+    modifierBadges.push({ css: `mode-${view.rollMode}`, label: game.i18n.localize(ROLL_MODE_LABELS[view.rollMode]), value: null });
+  }
+
   return {
     sessionId: view.sessionId,
     title: view.title || game.i18n.localize("FATECAST.Chat.DefaultTitle"),
@@ -204,13 +242,20 @@ function buildCardContext(view) {
     modeLabel: MODE_LABELS[view.mode] ?? null,
     isChatDelivery: view.delivery === DELIVERY_MODES.CHAT,
     hiddenDc,
-    allowTake10: Boolean(view.allowTake10),
     dcBadge,
+    modifierBadges,
+    rollLabel: isTake10 ? "FATECAST.Popup.Take10Action" : "FATECAST.Chat.Controls.Roll",
+    rollIcon: isTake10 ? "fa-hand-holding" : "fa-dice-d20",
     participants,
     groupSummary,
+    state,
     isActive,
     isCancelled: state === "cancelled",
     isCompleted: state === "completed",
+    isSuperseded: state === "superseded",
+    isClosed: state === "closed",
+    // A hidden DC never gets a success-colored banner, even after completion.
+    completedBannerCss: hiddenDc ? "neutral" : "completed",
   };
 }
 
@@ -224,7 +269,6 @@ function publicFlags(view) {
     type: CARD_TYPE,
     sessionId: view.sessionId,
     hiddenDc: Boolean(view.hiddenDc),
-    allowTake10: Boolean(view.allowTake10),
     mode: view.mode ?? null,
     phase: sanitizePhase(view.phase),
   };
@@ -345,23 +389,28 @@ function userOwnsParticipant(user, actorUuid, tokenUuid) {
   return false;
 }
 
-function rowPermitted(row) {
-  return row.dataset.canRoll === "true"
-    && userOwnsParticipant(game.user, row.dataset.actorUuid || null, row.dataset.tokenUuid || null);
+function rowOwned(row) {
+  return userOwnsParticipant(game.user, row.dataset.actorUuid || null, row.dataset.tokenUuid || null);
 }
 
-const ROW_CONTROLS = ".fc-roll-controls input, .fc-roll-controls select, .fc-roll-controls [data-fc-action]";
+/** Ownership plus phase eligibility (data-can-roll is rendered from the authoritative phase). */
+function rowPermitted(row) {
+  return row.dataset.canRoll === "true" && rowOwned(row);
+}
+
+const ROW_CONTROLS = ".fc-roll-controls [data-fc-action]";
 
 /** Applies ownership and in-flight lock state to every control of a rendered card. */
 function applyCardState(card, sessionId) {
   const isGM = Boolean(game.user?.isGM);
   for (const row of card.querySelectorAll("[data-participant-id]")) {
-    const permitted = row.dataset.fcPermitted === "true";
+    const owned = row.dataset.fcOwned === "true";
+    const eligible = row.dataset.canRoll === "true";
     const locked = inFlight.has(lockKey(sessionId, row.dataset.participantId));
     row.classList.toggle("is-busy", locked);
     for (const el of row.querySelectorAll(ROW_CONTROLS)) {
       const gmAction = el.closest(".fc-gm-actions");
-      el.disabled = locked || (gmAction ? !isGM : !permitted);
+      el.disabled = locked || !eligible || (gmAction ? !isGM : !owned);
       if (el.matches("[data-fc-action]")) el.classList.toggle("is-busy", locked);
     }
   }
@@ -379,59 +428,21 @@ function refreshRenderedCards(sessionId) {
   }
 }
 
-function pruneDrafts(sessionId, keepKeys = null) {
-  const prefix = `${sessionId}:`;
-  for (const key of [...rowDrafts.keys()]) {
-    if (key.startsWith(prefix) && !keepKeys?.has(key)) rowDrafts.delete(key);
-  }
-}
-
-function restoreDraft(row, draft) {
-  const bonusInput = row.querySelector("[name='situationalBonus']");
-  const modeSelect = row.querySelector("[name='rollMode']");
-  if (bonusInput && draft.situationalBonus !== undefined) bonusInput.value = draft.situationalBonus;
-  if (modeSelect && ROLL_MODES.includes(draft.rollMode) && modeSelect.querySelector(`option[value='${draft.rollMode}']`)) {
-    modeSelect.value = draft.rollMode;
-  }
-}
-
 function adaptCardForViewer(card, sessionId) {
   const isGM = Boolean(game.user?.isGM);
   for (const el of card.querySelectorAll(".fc-gm-only")) {
     if (isGM) el.hidden = false;
     else el.remove();
   }
-  const allowTake10 = card.dataset.allowTake10 === "true";
-  const isActive = card.classList.contains("fc-state-active");
-  const pendingKeys = new Set();
   for (const row of card.querySelectorAll("[data-participant-id]")) {
-    const permitted = rowPermitted(row);
-    row.dataset.fcPermitted = String(permitted);
-    row.classList.toggle("is-actionable", permitted);
-    if (!allowTake10) row.querySelector("option[value='take10']")?.remove();
+    const owned = rowOwned(row);
+    row.dataset.fcOwned = String(owned);
+    row.classList.toggle("is-actionable", owned && row.dataset.canRoll === "true");
+    // Owners keep their (disabled) Roll button while the phase is not theirs yet.
     const controls = row.querySelector(".fc-roll-controls");
-    if (controls && !permitted && !isGM) controls.hidden = true;
-
-    const key = lockKey(sessionId, row.dataset.participantId);
-    if (isActive && row.dataset.canRoll === "true" && (permitted || isGM)) {
-      pendingKeys.add(key);
-      const draft = rowDrafts.get(key);
-      if (draft) restoreDraft(row, draft);
-    }
+    if (controls && !owned && !isGM) controls.hidden = true;
   }
-  pruneDrafts(sessionId, isActive ? pendingKeys : null);
   applyCardState(card, sessionId);
-}
-
-function readRowInputs(row) {
-  const bonusInput = row?.querySelector("[name='situationalBonus']");
-  const modeSelect = row?.querySelector("[name='rollMode']");
-  const situationalBonus = clampSituationalBonus(bonusInput?.value ?? 0);
-  if (bonusInput) bonusInput.value = String(situationalBonus);
-  let rollMode = ROLL_MODES.includes(modeSelect?.value) ? modeSelect.value : "normal";
-  const card = row?.closest(".fatecast-chat-card");
-  if (rollMode === "take10" && card?.dataset.allowTake10 !== "true") rollMode = "normal";
-  return { situationalBonus, rollMode };
 }
 
 /**
@@ -453,6 +464,15 @@ async function runLocked(sessionId, key, task) {
     inFlight.delete(key);
     refreshRenderedCards(sessionId);
   }
+}
+
+/** Surfaces a `{ ok: false }` rejection from the active GM instead of failing silently. */
+function warnIfRejected(response) {
+  if (!response || response.ok !== false) return;
+  console.warn(`${MODULE_ID} | Chat card action rejected`, response.error ?? response);
+  ui.notifications.warn(
+    game.i18n.format("FATECAST.Chat.Errors.Rejected", { error: response.message ?? response.error ?? "?" }),
+  );
 }
 
 async function confirmCancel() {
@@ -490,40 +510,28 @@ function onCardClick(event) {
   switch (action) {
     case "roll": {
       if (!participantId || !rowPermitted(row)) return;
-      const { situationalBonus, rollMode } = readRowInputs(row);
-      return runLocked(sessionId, lockKey(sessionId, participantId), () =>
-        requestRoll({ sessionId, participantId, situationalBonus, rollMode }),
+      // Roll parameters are GM-defined on the session; the player only sends intent.
+      return runLocked(sessionId, lockKey(sessionId, participantId), async () =>
+        warnIfRejected(await requestRoll({ sessionId, participantId })),
       );
     }
     case "skip":
     case "rollFor": {
       if (!game.user?.isGM || !participantId || row?.dataset.canRoll !== "true") return;
-      const extras = action === "rollFor" ? readRowInputs(row) : {};
-      return runLocked(sessionId, lockKey(sessionId, participantId), () =>
-        gmAction({ sessionId, action, participantId, ...extras }),
+      return runLocked(sessionId, lockKey(sessionId, participantId), async () =>
+        warnIfRejected(
+          await gmAction({ sessionId, action, participantId, ...(action === "rollFor" ? { attemptId: foundry.utils.randomID() } : {}) }),
+        ),
       );
     }
     case "cancel": {
       if (!game.user?.isGM) return;
       return runLocked(sessionId, lockKey(sessionId, CANCEL_LOCK), async () => {
         if (!(await confirmCancel())) return;
-        await gmAction({ sessionId, action: "cancel", participantId: null });
+        warnIfRejected(await gmAction({ sessionId, action: "cancel", participantId: null }));
       });
     }
   }
-}
-
-function onCardInput(event) {
-  const el = event.target;
-  if (el?.name !== "situationalBonus" && el?.name !== "rollMode") return;
-  const sessionId = cardMeta.get(event.currentTarget)?.sessionId;
-  const participantId = el.closest("[data-participant-id]")?.dataset.participantId;
-  if (!sessionId || !participantId) return;
-  const key = lockKey(sessionId, participantId);
-  const draft = { ...(rowDrafts.get(key) ?? {}) };
-  if (el.name === "situationalBonus") draft.situationalBonus = el.value;
-  else draft.rollMode = el.value;
-  rowDrafts.set(key, draft);
 }
 
 /** Strips interactivity from card-like markup that is not a verified GM session card. */
@@ -561,8 +569,6 @@ function onRenderChatMessageHTML(message, html) {
   if (card.dataset.fcBound !== "true") {
     card.dataset.fcBound = "true";
     card.addEventListener("click", onCardClick);
-    card.addEventListener("input", onCardInput);
-    card.addEventListener("change", onCardInput);
   }
 }
 

@@ -85,7 +85,12 @@
         "OpenCheck": "Open check: no DC and no verdict.",
         "HiddenDC": "Hide DC",
         "HiddenDCHint": "Players see neither the DC nor the success/failure verdict.",
-        "AllowTake10": "Allow Take 10",
+        "SituationalBonus": "Situational bonus",
+        "SituationalBonusHint": "Applied to everyone (-30 to +30). Shift+click adjusts by 5.",
+        "SituationalDecrease": "Decrease situational bonus",
+        "SituationalIncrease": "Increase situational bonus",
+        "RollMode": "Roll mode",
+        "RollModeHint": "Set by the GM; players cannot change it.",
         "GroupCriterion": "Group criterion",
         "Delivery": "Delivery"
       },
@@ -145,7 +150,10 @@
         "Pending": "Waiting",
         "Skipped": "Skipped",
         "Cancelled": "Check cancelled",
-        "Completed": "Check completed"
+        "Completed": "Check completed",
+        "WaitingHelpers": "Waiting for helpers",
+        "Closed": "Check closed",
+        "Superseded": "Replaced by a new check"
       },
       "Role": {
         "Leader": "Leader",
@@ -153,19 +161,10 @@
       },
       "Natural": "Natural",
       "Controls": {
-        "Bonus": "Bonus",
-        "BonusHint": "Situational bonus (-30 to +30)",
-        "RollMode": "Roll mode",
         "Roll": "Roll",
         "RollFor": "Roll for PC",
         "Skip": "Skip",
         "Cancel": "Cancel check"
-      },
-      "RollMode": {
-        "Normal": "Normal",
-        "Advantage": "Advantage (2d20 high)",
-        "Disadvantage": "Disadvantage (2d20 low)",
-        "Take10": "Take 10"
       },
       "Group": {
         "Individual": "Individual",
@@ -180,7 +179,8 @@
         "Confirm": "Cancel this check for all players?"
       },
       "Errors": {
-        "ActionFailed": "Fatecast action failed: {error}"
+        "ActionFailed": "Fatecast action failed: {error}",
+        "Rejected": "Fatecast: the GM rejected the action ({error})"
       }
     },
     "Popup": {
@@ -195,23 +195,24 @@
       "Roll": "Roll",
       "Take10Action": "Take 10",
       "Rolling": "Rolling…",
+      "DifficultyClass": "Difficulty Class",
+      "Close": "Close",
+      "YourTurn": "Your turn: {name}",
+      "Medal": {
+        "Bonus": "Bonus",
+        "Penalty": "Penalty",
+        "Help": "Help",
+        "Natural": "Natural",
+        "Tray": "Modifiers"
+      },
       "Badge": {
-        "DC": "DC",
-        "Sealed": "Sealed DC",
         "Open": "Open Check",
         "Modifier": "Modifier"
       },
-      "Situational": {
-        "Label": "Situational",
-        "Hint": "Shift+click adjusts by 5",
-        "Decrease": "Decrease situational modifier",
-        "Increase": "Increase situational modifier"
-      },
       "RollMode": {
-        "Label": "Roll mode",
         "Normal": "Normal",
-        "Advantage": "Best of 2",
-        "Disadvantage": "Worst of 2",
+        "Advantage": "2d20 (Highest)",
+        "Disadvantage": "2d20 (Lowest)",
         "Take10": "Take 10"
       },
       "Status": {
@@ -219,13 +220,6 @@
         "Rolling": "Rolling",
         "Rolled": "Rolled",
         "Skipped": "Skipped"
-      },
-      "Stack": {
-        "Natural": "Die",
-        "Base": "Modifier",
-        "Help": "Help",
-        "Situational": "Situational",
-        "Total": "Total"
       },
       "Group": {
         "Summary": "Group",
@@ -240,7 +234,6 @@
         "HelperDc": "vs DC {dc}",
         "Contribution": "+{bonus}",
         "Total": "Help bonus",
-        "Locked": "Help locked",
         "NoHelpers": "No helpers in this check."
       },
       "GM": {

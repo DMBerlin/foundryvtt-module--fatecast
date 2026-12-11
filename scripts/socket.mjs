@@ -1,7 +1,7 @@
 // Foundry v14 transport: intent travels to the active GM via CONFIG.queries; the GM
 // broadcasts only player-safe projections over game.socket.
 import { MODULE_ID, NAT20_RULES, SETTINGS, SOCKET_NAME } from "./constants.mjs";
-import { SessionManager } from "./session.mjs";
+import { SESSION_EVENTS, SessionManager } from "./session.mjs";
 import { canUserRollForActor, evaluateActorRoll, prepareActorCheck, resolveActor } from "./t20/adapter.mjs";
 
 export const QUERIES = Object.freeze({
@@ -12,6 +12,7 @@ export const QUERIES = Object.freeze({
 
 export const SOCKET_EVENTS = Object.freeze({
   SESSION_UPDATE: "session_update",
+  SYNC: "sync",
 });
 
 let manager = null;
@@ -171,28 +172,52 @@ export function applyLocal(eventType, projectedSession) {
   globalThis.Hooks?.callAll?.(`${MODULE_ID}.sessionUpdate`, projectedSession, eventType);
 }
 
+// game.socket is unauthenticated, so it only carries a version notification: no session body.
+// Receivers refetch their projection from the active GM over the authenticated query channel.
 export function broadcastSession(session, eventType = SOCKET_EVENTS.SESSION_UPDATE) {
   const mgr = ensureManager();
-  const playerSafeProjection = mgr.projectFor(session, { isGM: false });
   try {
-    globalThis.game?.socket?.emit(SOCKET_NAME, { type: eventType, session: playerSafeProjection });
+    globalThis.game?.socket?.emit(SOCKET_NAME, {
+      type: eventType,
+      sessionId: session.sessionId,
+      generation: session.generation,
+      seq: session.seq,
+    });
   } catch (err) {
     console.error("Fatecast | socket emit failed", err);
   }
   applyLocal(eventType, mgr.projectFor(session, { isGM: Boolean(globalThis.game?.user?.isGM) }));
 }
 
+let syncInFlight = null;
+let syncRequested = false;
+
+// Coalesces bursts of notifications into at most one in-flight refetch plus one follow-up.
+function scheduleSync() {
+  syncRequested = true;
+  if (syncInFlight) return syncInFlight;
+  syncInFlight = (async () => {
+    try {
+      while (syncRequested) {
+        syncRequested = false;
+        try {
+          await getActiveSession();
+        } catch (err) {
+          console.warn("Fatecast | session sync failed", err);
+        }
+      }
+    } finally {
+      syncInFlight = null;
+    }
+  })();
+  return syncInFlight;
+}
+
 function onSocketMessage(message) {
-  if (!message || typeof message !== "object" || !message.session) return;
-  const game = globalThis.game;
-  const authoritative = manager?.getSession(message.session.sessionId);
-  if (game?.user?.isGM && authoritative) {
-    applyLocal(message.type, manager.projectFor(authoritative, { isGM: true }));
-    return;
-  }
-  applyLocal(message.type, message.session);
-  // Secondary GMs only receive the player-safe payload; refetch the full GM view.
-  if (game?.user?.isGM && message.session.hiddenDc) getActiveSession().catch(() => {});
+  if (!message || typeof message !== "object") return;
+  // The active GM is the only source of truth: it never adopts state from the socket.
+  if (isActiveGM()) return;
+  scheduleSync();
 }
 
 export function initTransport({ onUpdate } = {}) {
@@ -210,19 +235,15 @@ export function initTransport({ onUpdate } = {}) {
   return manager;
 }
 
+// Roll parameters (situational bonus, roll mode, take 10) are GM-defined on the session and
+// enforced by the SessionManager, so only non-roll options travel with an intent.
 function normalizeActionOptions(args = {}) {
   const nested = args.options && typeof args.options === "object" ? args.options : {};
-  const rollMode = nested.rollMode ?? args.rollMode;
-  const rawSituational = nested.situationalBonus ?? nested.situational ?? args.situationalBonus ?? args.situational;
-  const rawTake10 = nested.take10 ?? args.take10;
-  const out = { ...nested };
-  if (rawSituational !== undefined) out.situationalBonus = rawSituational;
-  if (rollMode !== undefined) {
-    out.rollMode = rollMode === "take10" ? "normal" : rollMode;
-  }
-  if (rawTake10 !== undefined || rollMode === "take10") {
-    out.take10 = Boolean(rawTake10 ?? rollMode === "take10");
-  }
+  const out = {};
+  const allowUntrainedOverride = nested.allowUntrainedOverride ?? args.allowUntrainedOverride;
+  if (allowUntrainedOverride !== undefined) out.allowUntrainedOverride = Boolean(allowUntrainedOverride);
+  const attemptId = nested.attemptId ?? args.attemptId;
+  if (typeof attemptId === "string" && attemptId) out.attemptId = attemptId;
   return out;
 }
 
@@ -260,8 +281,11 @@ export async function startSession(config) {
     }
     enriched.participants = preparedParticipants;
   }
+  const previous = mgr.getActiveSession();
   const session = mgr.createSession(enriched);
-  broadcastSession(session, "session_created");
+  // Announce the supersede first so stale popups and chat cards turn terminal.
+  if (previous && previous !== session && previous.superseded) broadcastSession(previous, SESSION_EVENTS.SUPERSEDED);
+  broadcastSession(session, SESSION_EVENTS.CREATED);
   return mgr.projectFor(session, { isGM: true });
 }
 
@@ -290,8 +314,8 @@ export async function getActiveSession() {
   const counterAtRequest = localUpdateCounter;
   const response = await query(QUERIES.GET_ACTIVE_SESSION, {});
   if (response?.ok) {
-    if (response.session) applyLocal(SOCKET_EVENTS.SESSION_UPDATE, response.session);
-    else if (counterAtRequest === localUpdateCounter) applyLocal(SOCKET_EVENTS.SESSION_UPDATE, null);
+    if (response.session) applyLocal(SOCKET_EVENTS.SYNC, response.session);
+    else if (counterAtRequest === localUpdateCounter) applyLocal(SOCKET_EVENTS.SYNC, null);
   }
   return response;
 }
